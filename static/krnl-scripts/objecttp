@@ -1,0 +1,791 @@
+
+--// OBJECT TELEPORT MANAGER V3
+--// Independent GUI dragging | Mobile + PC
+--// Object counts | Coordinates | Loop | Remove
+--// LocalScript
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UIS = game:GetService("UserInputService")
+local CAS = game:GetService("ContextActionService")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+--// CLEANUP
+
+if _G.ObjectTeleportManager then
+    pcall(function()
+        _G.ObjectTeleportManager:Destroy()
+    end)
+end
+
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "ObjectTeleportManager"
+GUI.ResetOnSpawn = false
+GUI.DisplayOrder = 999
+GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+GUI.Parent = PlayerGui
+
+_G.ObjectTeleportManager = GUI
+
+local Entries = {}
+local Connections = {}
+local SelectedEntry
+local Overlay
+local OverlayState
+local ActiveLoop
+local Dead = false
+local DragCounter = 0
+
+--// CONNECTIONS
+
+local function Connect(signal, callback, bucket)
+    local connection = signal:Connect(callback)
+    table.insert(bucket or Connections, connection)
+    return connection
+end
+
+local function DisconnectAll(bucket)
+    for _, connection in ipairs(bucket) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+    table.clear(bucket)
+end
+
+--// INDEPENDENT DRAG SYSTEM
+
+local function MakeDraggable(frame, handle, bucket)
+    handle.Active = true
+
+    local dragging = false
+    local dragStart
+    local startPosition
+    local activeInput
+    local dragConnection
+    local actionName
+
+    local function StopDragging()
+        if not dragging then return end
+
+        dragging = false
+        activeInput = nil
+
+        if dragConnection then
+            dragConnection:Disconnect()
+            dragConnection = nil
+        end
+
+        if actionName then
+            CAS:UnbindAction(actionName)
+            actionName = nil
+        end
+    end
+
+    local function UpdatePosition(position)
+        if not dragging then return end
+
+        local delta = position - dragStart
+
+        frame.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+
+    Connect(handle.InputBegan, function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+        and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if dragging then return end
+
+        dragging = true
+        activeInput = input
+        dragStart = input.Position
+        startPosition = frame.Position
+
+        DragCounter += 1
+        actionName = "ObjectGUI_Drag_" .. DragCounter
+
+        -- Sink camera input only while dragging this title bar.
+        CAS:BindActionAtPriority(
+            actionName,
+            function()
+                return Enum.ContextActionResult.Sink
+            end,
+            false,
+            3000,
+            Enum.UserInputType.MouseButton1,
+            Enum.UserInputType.Touch
+        )
+
+        if input.UserInputType == Enum.UserInputType.Touch then
+            dragConnection = input.Changed:Connect(function()
+                if not dragging then return end
+
+                if input.UserInputState == Enum.UserInputState.End then
+                    StopDragging()
+                else
+                    UpdatePosition(input.Position)
+                end
+            end)
+        end
+    end, bucket)
+
+    Connect(UIS.InputChanged, function(input)
+        if not dragging then return end
+
+        if activeInput
+        and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement then
+            UpdatePosition(input.Position)
+        end
+    end, bucket)
+
+    Connect(UIS.InputEnded, function(input)
+        if not dragging then return end
+
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input == activeInput then
+            StopDragging()
+        end
+    end, bucket)
+
+    table.insert(bucket or Connections, {
+        Disconnect = StopDragging
+    })
+end
+
+--// UI HELPERS
+
+local function Corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 6)
+    c.Parent = object
+end
+
+local function MakeLabel(parent, text, size, position)
+    local l = Instance.new("TextLabel")
+    l.Size = size
+    l.Position = position
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = Color3.fromRGB(235, 235, 240)
+    l.TextSize = 12
+    l.Font = Enum.Font.GothamSemibold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
+end
+
+local function MakeButton(parent, text, size, position, color)
+    local b = Instance.new("TextButton")
+    b.Size = size
+    b.Position = position
+    b.BackgroundColor3 = color or Color3.fromRGB(48, 53, 65)
+    b.Text = text
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamSemibold
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = true
+    b.Parent = parent
+    Corner(b, 5)
+    return b
+end
+
+local function MakeTextBox(parent, placeholder, size, position)
+    local t = Instance.new("TextBox")
+    t.Size = size
+    t.Position = position
+    t.BackgroundColor3 = Color3.fromRGB(35, 39, 49)
+    t.TextColor3 = Color3.new(1, 1, 1)
+    t.PlaceholderColor3 = Color3.fromRGB(145, 150, 165)
+    t.PlaceholderText = placeholder
+    t.TextSize = 12
+    t.Font = Enum.Font.Gotham
+    t.ClearTextOnFocus = false
+    t.BorderSizePixel = 0
+    t.Parent = parent
+    Corner(t, 5)
+    return t
+end
+
+--// MAIN WINDOW
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(235, 300)
+Main.Position = UDim2.new(0.5, -117, 0.5, -150)
+Main.BackgroundColor3 = Color3.fromRGB(24, 27, 35)
+Main.BorderSizePixel = 0
+Main.Parent = GUI
+Corner(Main, 8)
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 30)
+Header.BackgroundColor3 = Color3.fromRGB(38, 43, 55)
+Header.BorderSizePixel = 0
+Header.Parent = Main
+Corner(Header, 8)
+
+-- Transparent drag surface, behind the buttons.
+local MainDrag = Instance.new("TextButton")
+MainDrag.Size = UDim2.new(1, -57, 1, 0)
+MainDrag.BackgroundTransparency = 1
+MainDrag.Text = ""
+MainDrag.AutoButtonColor = false
+MainDrag.ZIndex = 1
+MainDrag.Parent = Header
+
+MakeLabel(
+    MainDrag,
+    "OBJECT TELEPORT",
+    UDim2.new(1, -5, 1, 0),
+    UDim2.fromOffset(9, 0)
+)
+
+local Minimize = MakeButton(
+    Header, "-",
+    UDim2.fromOffset(25, 23),
+    UDim2.new(1, -56, 0, 3)
+)
+Minimize.ZIndex = 3
+
+local MainClose = MakeButton(
+    Header, "X",
+    UDim2.fromOffset(25, 23),
+    UDim2.new(1, -28, 0, 3),
+    Color3.fromRGB(160, 55, 60)
+)
+MainClose.ZIndex = 3
+
+MakeDraggable(Main, MainDrag, Connections)
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, 0, 1, -30)
+Content.Position = UDim2.fromOffset(0, 30)
+Content.BackgroundTransparency = 1
+Content.Parent = Main
+
+local NameInput = MakeTextBox(
+    Content,
+    "Enter object name...",
+    UDim2.new(1, -65, 0, 30),
+    UDim2.fromOffset(7, 7)
+)
+
+local AddButton = MakeButton(
+    Content, "ADD",
+    UDim2.fromOffset(49, 30),
+    UDim2.new(1, -56, 0, 7),
+    Color3.fromRGB(45, 115, 190)
+)
+
+local EntryList = Instance.new("ScrollingFrame")
+EntryList.Size = UDim2.new(1, -14, 1, -48)
+EntryList.Position = UDim2.fromOffset(7, 43)
+EntryList.BackgroundColor3 = Color3.fromRGB(30, 34, 43)
+EntryList.BorderSizePixel = 0
+EntryList.ScrollBarThickness = 4
+EntryList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+EntryList.CanvasSize = UDim2.new()
+EntryList.Parent = Content
+Corner(EntryList, 5)
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 4)
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = EntryList
+
+local Padding = Instance.new("UIPadding")
+Padding.PaddingTop = UDim.new(0, 5)
+Padding.PaddingBottom = UDim.new(0, 5)
+Padding.PaddingLeft = UDim.new(0, 5)
+Padding.PaddingRight = UDim.new(0, 5)
+Padding.Parent = EntryList
+
+--// OBJECT DETECTION
+
+local function IsTrackable(object)
+    return object:IsA("BasePart") or object:IsA("Model")
+end
+
+local function UpdateCount(entry)
+    if entry.CountLabel and entry.CountLabel.Parent then
+        entry.CountLabel.Text = "x" .. #entry.Objects
+    end
+end
+
+local function AddObject(entry, object)
+    if not IsTrackable(object) then return end
+    if object.Name:lower() ~= entry.Key then return end
+
+    for _, existing in ipairs(entry.Objects) do
+        if existing == object then return end
+    end
+
+    table.insert(entry.Objects, object)
+    UpdateCount(entry)
+end
+
+local function RemoveObject(entry, object)
+    for i = #entry.Objects, 1, -1 do
+        if entry.Objects[i] == object then
+            table.remove(entry.Objects, i)
+        end
+    end
+
+    UpdateCount(entry)
+end
+
+local function RefreshEntry(entry)
+    table.clear(entry.Objects)
+
+    for _, object in ipairs(Workspace:GetDescendants()) do
+        if IsTrackable(object) and object.Name:lower() == entry.Key then
+            table.insert(entry.Objects, object)
+        end
+    end
+
+    UpdateCount(entry)
+end
+
+--// TELEPORT FUNCTIONS
+
+local function GetPivot(object)
+    if object:IsA("BasePart") then
+        return object.CFrame
+    elseif object:IsA("Model") then
+        return object:GetPivot()
+    end
+end
+
+local function MoveObject(object, position)
+    if not object or not object.Parent then return end
+
+    pcall(function()
+        local old = GetPivot(object)
+        if not old then return end
+
+        local new = CFrame.new(position) * (old - old.Position)
+
+        if object:IsA("BasePart") then
+            object.CFrame = new
+        elseif object:IsA("Model") then
+            object:PivotTo(new)
+        end
+    end)
+end
+
+local function TeleportEntry(entry, mode, coordinates)
+    local character = Player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+
+    if mode == "player" and not root then return end
+
+    local destination = mode == "player"
+        and root.Position
+        or coordinates
+
+    for i = #entry.Objects, 1, -1 do
+        local object = entry.Objects[i]
+
+        if not object.Parent then
+            table.remove(entry.Objects, i)
+        else
+            MoveObject(object, destination)
+        end
+    end
+
+    UpdateCount(entry)
+end
+
+--// LOOP CONTROL
+
+local function StopLoop()
+    if ActiveLoop then
+        ActiveLoop.Running = false
+        ActiveLoop = nil
+    end
+
+    if OverlayState then
+        OverlayState.PlayerButton.Text = "TP TO PLAYER"
+        OverlayState.CoordsButton.Text = "TP TO COORDS"
+    end
+end
+
+--// CLOSE OVERLAY
+
+local function CloseOverlay()
+    StopLoop()
+
+    if OverlayState then
+        DisconnectAll(OverlayState.Connections)
+    end
+
+    if Overlay then
+        Overlay:Destroy()
+        Overlay = nil
+    end
+
+    OverlayState = nil
+    SelectedEntry = nil
+end
+
+--// OPEN OVERLAY
+
+local function OpenOverlay(entry)
+    CloseOverlay()
+    SelectedEntry = entry
+
+    local localConnections = {}
+
+    local Window = Instance.new("Frame")
+    Window.Size = UDim2.fromOffset(225, 205)
+    Window.Position = UDim2.new(0.5, 125, 0.5, -100)
+    Window.BackgroundColor3 = Color3.fromRGB(24, 27, 35)
+    Window.BorderSizePixel = 0
+    Window.Parent = GUI
+    Window.ZIndex = 5
+    Corner(Window, 8)
+
+    Overlay = Window
+
+    local Top = Instance.new("Frame")
+    Top.Size = UDim2.new(1, 0, 0, 29)
+    Top.BackgroundColor3 = Color3.fromRGB(38, 43, 55)
+    Top.BorderSizePixel = 0
+    Top.ZIndex = 6
+    Top.Parent = Window
+    Corner(Top, 8)
+
+    -- Independent overlay drag surface.
+    local OverlayDrag = Instance.new("TextButton")
+    OverlayDrag.Size = UDim2.new(1, -35, 1, 0)
+    OverlayDrag.BackgroundTransparency = 1
+    OverlayDrag.Text = ""
+    OverlayDrag.AutoButtonColor = false
+    OverlayDrag.ZIndex = 7
+    OverlayDrag.Parent = Top
+
+    MakeLabel(
+        OverlayDrag,
+        "EDIT: " .. entry.Name,
+        UDim2.new(1, -5, 1, 0),
+        UDim2.fromOffset(8, 0)
+    ).ZIndex = 8
+
+    MakeDraggable(Window, OverlayDrag, localConnections)
+
+    local Close = MakeButton(
+        Top, "X",
+        UDim2.fromOffset(25, 23),
+        UDim2.new(1, -27, 0, 3),
+        Color3.fromRGB(160, 55, 60)
+    )
+    Close.ZIndex = 9
+
+    local CoordsTitle = MakeLabel(
+        Window,
+        "DESTINATION XYZ",
+        UDim2.new(1, -16, 0, 20),
+        UDim2.fromOffset(8, 36)
+    )
+    CoordsTitle.ZIndex = 7
+
+    local Coords = MakeTextBox(
+        Window,
+        "-42 -6 -2",
+        UDim2.new(1, -16, 0, 30),
+        UDim2.fromOffset(8, 57)
+    )
+    Coords.ZIndex = 7
+
+    local LoopCheck = MakeButton(
+        Window,
+        "[ ]  LOOP TELEPORT",
+        UDim2.new(1, -16, 0, 25),
+        UDim2.fromOffset(8, 94),
+        Color3.fromRGB(35, 39, 49)
+    )
+    LoopCheck.ZIndex = 7
+
+    local LoopEnabled = false
+
+    local PlayerButton = MakeButton(
+        Window,
+        "TP TO PLAYER",
+        UDim2.new(1, -16, 0, 29),
+        UDim2.fromOffset(8, 128),
+        Color3.fromRGB(45, 105, 175)
+    )
+    PlayerButton.ZIndex = 7
+
+    local CoordsButton = MakeButton(
+        Window,
+        "TP TO COORDS",
+        UDim2.new(1, -16, 0, 29),
+        UDim2.fromOffset(8, 164),
+        Color3.fromRGB(45, 125, 90)
+    )
+    CoordsButton.ZIndex = 7
+
+    OverlayState = {
+        PlayerButton = PlayerButton,
+        CoordsButton = CoordsButton,
+        Connections = localConnections
+    }
+
+    Connect(Close.MouseButton1Click, function()
+        if Overlay == Window then
+            CloseOverlay()
+        end
+    end, localConnections)
+
+    Connect(LoopCheck.MouseButton1Click, function()
+        LoopEnabled = not LoopEnabled
+
+        LoopCheck.Text = LoopEnabled
+            and "[X]  LOOP TELEPORT"
+            or "[ ]  LOOP TELEPORT"
+
+        LoopCheck.BackgroundColor3 = LoopEnabled
+            and Color3.fromRGB(40, 95, 65)
+            or Color3.fromRGB(35, 39, 49)
+    end, localConnections)
+
+    local function StartTeleport(mode)
+        if Overlay ~= Window or SelectedEntry ~= entry then
+            return
+        end
+
+        local coordinates
+
+        if mode == "coords" then
+            local x, y, z = Coords.Text:match(
+                "^%s*([%+%-]?[%d%.]+)%s+([%+%-]?[%d%.]+)%s+([%+%-]?[%d%.]+)%s*$"
+            )
+
+            x, y, z = tonumber(x), tonumber(y), tonumber(z)
+
+            if not x or not y or not z
+                or x ~= x or y ~= y or z ~= z
+                or math.abs(x) == math.huge
+                or math.abs(y) == math.huge
+                or math.abs(z) == math.huge then
+
+                Coords.PlaceholderText = "Enter valid XYZ coordinates"
+                return
+            end
+
+            coordinates = Vector3.new(x, y, z)
+        end
+
+        local button = mode == "player"
+            and PlayerButton
+            or CoordsButton
+
+        local original = mode == "player"
+            and "TP TO PLAYER"
+            or "TP TO COORDS"
+
+        -- Click active button again to stop.
+        if ActiveLoop and ActiveLoop.Button == button then
+            StopLoop()
+            return
+        end
+
+        StopLoop()
+
+        if not LoopEnabled then
+            TeleportEntry(entry, mode, coordinates)
+            return
+        end
+
+        local loop = {
+            Running = true,
+            Button = button
+        }
+
+        ActiveLoop = loop
+        button.Text = "STOP " .. original
+
+        task.spawn(function()
+            while loop.Running
+                and not Dead
+                and GUI.Parent
+                and Window.Parent
+                and SelectedEntry == entry do
+
+                TeleportEntry(entry, mode, coordinates)
+                task.wait(0.25)
+            end
+
+            if ActiveLoop == loop then
+                StopLoop()
+            end
+        end)
+    end
+
+    Connect(PlayerButton.MouseButton1Click, function()
+        StartTeleport("player")
+    end, localConnections)
+
+    Connect(CoordsButton.MouseButton1Click, function()
+        StartTeleport("coords")
+    end, localConnections)
+end
+
+--// ADD ENTRY
+
+local function AddEntry(name)
+    name = name:match("^%s*(.-)%s*$")
+
+    if name == "" then return end
+
+    local key = name:lower()
+
+    if Entries[key] then
+        RefreshEntry(Entries[key])
+        return
+    end
+
+    local entry = {
+        Name = name,
+        Key = key,
+        Objects = {}
+    }
+
+    Entries[key] = entry
+
+    local Row = Instance.new("Frame")
+    Row.Size = UDim2.new(1, 0, 0, 32)
+    Row.BackgroundColor3 = Color3.fromRGB(42, 47, 58)
+    Row.BorderSizePixel = 0
+    Row.Parent = EntryList
+    Corner(Row, 5)
+
+    entry.Row = Row
+
+    local Open = Instance.new("TextButton")
+    Open.Size = UDim2.new(1, -63, 1, 0)
+    Open.BackgroundTransparency = 1
+    Open.Text = ""
+    Open.Parent = Row
+
+    entry.NameLabel = MakeLabel(
+        Open,
+        name,
+        UDim2.new(1, -48, 1, 0),
+        UDim2.fromOffset(8, 0)
+    )
+
+    entry.CountLabel = MakeLabel(
+        Open,
+        "x0",
+        UDim2.fromOffset(40, 32),
+        UDim2.new(1, -42, 0, 0)
+    )
+
+    entry.CountLabel.TextColor3 = Color3.fromRGB(100, 190, 255)
+
+    local Remove = MakeButton(
+        Row, "X",
+        UDim2.fromOffset(25, 24),
+        UDim2.new(1, -29, 0, 4),
+        Color3.fromRGB(155, 55, 60)
+    )
+
+    Connect(Open.MouseButton1Click, function()
+        OpenOverlay(entry)
+    end)
+
+    Connect(Remove.MouseButton1Click, function()
+        if SelectedEntry == entry then
+            CloseOverlay()
+        end
+
+        Entries[key] = nil
+        Row:Destroy()
+    end)
+
+    RefreshEntry(entry)
+end
+
+Connect(AddButton.MouseButton1Click, function()
+    AddEntry(NameInput.Text)
+    NameInput.Text = ""
+end)
+
+Connect(NameInput.FocusLost, function(enterPressed)
+    if enterPressed then
+        AddEntry(NameInput.Text)
+        NameInput.Text = ""
+    end
+end)
+
+--// LIVE OBJECT UPDATES
+
+Connect(Workspace.DescendantAdded, function(object)
+    if not IsTrackable(object) then return end
+
+    local entry = Entries[object.Name:lower()]
+    if entry then
+        AddObject(entry, object)
+    end
+end)
+
+Connect(Workspace.DescendantRemoving, function(object)
+    if not IsTrackable(object) then return end
+
+    local entry = Entries[object.Name:lower()]
+    if entry then
+        RemoveObject(entry, object)
+    end
+end)
+
+--// MINIMIZE
+
+local minimized = false
+
+Connect(Minimize.MouseButton1Click, function()
+    minimized = not minimized
+
+    Content.Visible = not minimized
+
+    Main.Size = minimized
+        and UDim2.fromOffset(235, 30)
+        or UDim2.fromOffset(235, 300)
+
+    Minimize.Text = minimized and "+" or "-"
+end)
+
+--// CLOSE MAIN GUI
+
+Connect(MainClose.MouseButton1Click, function()
+    if Dead then return end
+
+    Dead = true
+    CloseOverlay()
+
+    DisconnectAll(Connections)
+
+    for _, entry in pairs(Entries) do
+        if entry.Row then
+            entry.Row:Destroy()
+        end
+    end
+
+    table.clear(Entries)
+
+    GUI:Destroy()
+    _G.ObjectTeleportManager = nil
+end)
+
+print("[Object Teleport Manager V3] Loaded")
