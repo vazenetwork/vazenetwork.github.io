@@ -477,18 +477,12 @@ local function CreateMarker(part, entry, index)
         BorderSizePixel = 0,
         Text = entry.Name .. " [" .. index .. "]",
         TextColor3 = entry.Color,
-        TextStrokeTransparency = 1,
+        TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+        TextStrokeTransparency = 0,
         Font = Enum.Font.GothamBold,
         TextSize = 14,
         TextXAlignment = Enum.TextXAlignment.Center
     }, marker)
-
-    Create("UIStroke", {
-        Color = entry.Color,
-        Thickness = 1,
-        Transparency = 0,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-    }, label)
 
     Tracker.TrackedObjects[part] = {
         Marker = marker,
