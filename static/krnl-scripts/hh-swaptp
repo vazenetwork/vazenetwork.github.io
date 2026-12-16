@@ -1,0 +1,285 @@
+
+--// LOCAL RIDE TELEPORT - DUAL POSITION SWAPPER
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Player = Players.LocalPlayer
+
+--// CLEANUP
+if _G.LocalRideSwap then
+    pcall(function()
+        _G.LocalRideSwap:Destroy()
+    end)
+end
+
+local Controller = {
+    Connections = {},
+    Alive = true,
+    DefaultA = true,
+    ZSwapA = true
+}
+
+_G.LocalRideSwap = Controller
+
+function Controller:Destroy()
+    self.Alive = false
+
+    for _, connection in ipairs(self.Connections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+
+    if self.Gui then
+        self.Gui:Destroy()
+    end
+
+    if _G.LocalRideSwap == self then
+        _G.LocalRideSwap = nil
+    end
+end
+
+--// COORDINATES
+local DEFAULT_A = Vector3.new(200, 200, -8006)
+local DEFAULT_B = Vector3.new(200, 200, 8006)
+
+local Z_A = Vector3.new(200, 200, -5000)
+local Z_B = Vector3.new(200, 200, 2900)
+
+--// GUI
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "LocalRideSwap"
+Gui.ResetOnSpawn = false
+Gui.Parent = Player:WaitForChild("PlayerGui")
+Controller.Gui = Gui
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(300, 195)
+Main.Position = UDim2.new(0.5, -150, 0.5, -97)
+Main.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = Gui
+
+Instance.new("UICorner", Main).CornerRadius =
+    UDim.new(0, 10)
+
+local Stroke = Instance.new("UIStroke", Main)
+Stroke.Color = Color3.fromRGB(75, 75, 90)
+
+--// TITLE
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -45, 0, 38)
+Title.Position = UDim2.fromOffset(12, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "LOCAL RIDE TELEPORT"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Main
+
+--// CLOSE
+local Close = Instance.new("TextButton")
+Close.Size = UDim2.fromOffset(35, 35)
+Close.Position = UDim2.new(1, -38, 0, 0)
+Close.BackgroundTransparency = 1
+Close.Text = "×"
+Close.TextColor3 = Color3.fromRGB(255, 100, 100)
+Close.Font = Enum.Font.GothamBold
+Close.TextSize = 23
+Close.Parent = Main
+
+--// BUTTON CREATOR
+local function CreateButton(text, y, color)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, -24, 0, 45)
+    button.Position = UDim2.fromOffset(12, y)
+    button.BackgroundColor3 = color
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Text = text
+    button.Font = Enum.Font.GothamBold
+    button.TextSize = 14
+    button.Parent = Main
+
+    Instance.new("UICorner", button).CornerRadius =
+        UDim.new(0, 7)
+
+    return button
+end
+
+--// BUTTONS
+local DefaultButton = CreateButton(
+    "DEFAULT  |  ±8006",
+    48,
+    Color3.fromRGB(65, 110, 190)
+)
+
+local ZButton = CreateButton(
+    "Z SWAP  |  -5000 / +2900",
+    103,
+    Color3.fromRGB(135, 85, 185)
+)
+
+--// STATUS
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -24, 0, 25)
+Status.Position = UDim2.fromOffset(12, 158)
+Status.BackgroundTransparency = 1
+Status.TextColor3 = Color3.fromRGB(180, 180, 190)
+Status.Text = "Ready"
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 11
+Status.Parent = Main
+
+--// DRAG
+local dragging = false
+local dragStart
+local startPosition
+
+table.insert(Controller.Connections,
+    Main.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = Main.Position
+        end
+    end)
+)
+
+table.insert(Controller.Connections,
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+            local delta = input.Position - dragStart
+
+            Main.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+)
+
+table.insert(Controller.Connections,
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+)
+
+--// CHARACTER
+local function GetCharacter()
+    local character = Player.Character
+    if not character then return end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    if not humanoid or not root then return end
+
+    return character, humanoid, root
+end
+
+--// FIND RIDE
+local function FindRide(character, humanoid, root)
+    local seat = humanoid.SeatPart
+
+    if seat and seat:IsA("BasePart") then
+        return seat.AssemblyRootPart or seat
+    end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+
+    local result = Workspace:Raycast(
+        root.Position,
+        Vector3.new(0, -12, 0),
+        params
+    )
+
+    if result and result.Instance:IsA("BasePart") then
+        return result.Instance.AssemblyRootPart
+            or result.Instance
+    end
+
+    return nil
+end
+
+--// TELEPORT
+local function TeleportTo(destination)
+    local character, humanoid, root = GetCharacter()
+
+    if not character then
+        Status.Text = "Character unavailable"
+        return false
+    end
+
+    local ride = FindRide(character, humanoid, root)
+    local translation = CFrame.new(destination - root.Position)
+
+    if ride and ride == root.AssemblyRootPart then
+        ride.CFrame = translation * ride.CFrame
+    else
+        if ride and ride.Parent then
+            ride.CFrame = translation * ride.CFrame
+        end
+
+        character:PivotTo(
+            translation * character:GetPivot()
+        )
+    end
+
+    return true
+end
+
+--// DEFAULT SWAP
+table.insert(Controller.Connections,
+    DefaultButton.MouseButton1Click:Connect(function()
+        local destination = Controller.DefaultA
+            and DEFAULT_B or DEFAULT_A
+
+        if TeleportTo(destination) then
+            Controller.DefaultA = not Controller.DefaultA
+
+            Status.Text = Controller.DefaultA
+                and "DEFAULT: -8006"
+                or "DEFAULT: +8006"
+        end
+    end)
+)
+
+--// Z SWAP
+table.insert(Controller.Connections,
+    ZButton.MouseButton1Click:Connect(function()
+        local destination = Controller.ZSwapA
+            and Z_B or Z_A
+
+        if TeleportTo(destination) then
+            Controller.ZSwapA = not Controller.ZSwapA
+
+            Status.Text = Controller.ZSwapA
+                and "Z SWAP: -5000"
+                or "Z SWAP: +2900"
+        end
+    end)
+)
+
+--// CLOSE
+table.insert(Controller.Connections,
+    Close.MouseButton1Click:Connect(function()
+        Controller:Destroy()
+    end)
+)
+
+print("[LocalRideSwap] Loaded successfully")
