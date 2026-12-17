@@ -1,0 +1,954 @@
+
+--==================================================
+-- BASEPART CLONER & PROPERTY EDITOR V3
+-- LocalScript
+--==================================================
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+--==================================================
+-- CONFIGURATION
+--==================================================
+
+local CONFIG = {
+    MainSize = UDim2.fromOffset(300, 390),
+    EditorSize = UDim2.fromOffset(340, 460),
+
+    MainPosition = UDim2.new(0, 20, 0.5, -195),
+    EditorOffset = 25,
+
+    CloneOffset = CFrame.new(0, 3, -5),
+
+    Background = Color3.fromRGB(25, 27, 34),
+    Panel = Color3.fromRGB(35, 38, 47),
+    Header = Color3.fromRGB(43, 47, 59),
+    Accent = Color3.fromRGB(65, 130, 235),
+    Text = Color3.fromRGB(240, 240, 245),
+    Muted = Color3.fromRGB(160, 165, 180),
+    Red = Color3.fromRGB(210, 65, 65),
+    Green = Color3.fromRGB(55, 165, 100),
+}
+
+--==================================================
+-- CLEANUP PREVIOUS EXECUTION
+--==================================================
+
+if _G.BPClonerV2 then
+    pcall(function()
+        _G.BPClonerV2:Destroy()
+    end)
+end
+
+local Screen = Instance.new("ScreenGui")
+Screen.Name = "BPClonerV2"
+Screen.ResetOnSpawn = false
+Screen.IgnoreGuiInset = false
+Screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Screen.Parent = PlayerGui
+
+_G.BPClonerV2 = Screen
+
+--==================================================
+-- GUI HELPERS
+--==================================================
+
+local function Create(class, props, parent)
+    local obj = Instance.new(class)
+
+    for key, value in pairs(props or {}) do
+        obj[key] = value
+    end
+
+    obj.Parent = parent
+    return obj
+end
+
+local function Corner(obj, radius)
+    Create("UICorner", {
+        CornerRadius = UDim.new(0, radius or 7)
+    }, obj)
+end
+
+local function Stroke(obj, color, transparency)
+    Create("UIStroke", {
+        Color = color or Color3.fromRGB(65, 70, 85),
+        Transparency = transparency or 0,
+        Thickness = 1
+    }, obj)
+end
+
+local function MakeLabel(parent, text, size, position)
+    return Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = size,
+        Position = position,
+        Font = Enum.Font.Gotham,
+        Text = text,
+        TextColor3 = CONFIG.Text,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center
+    }, parent)
+end
+
+local function MakeButton(parent, text, size, position, color)
+    local button = Create("TextButton", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = color or CONFIG.Panel,
+        Text = text,
+        TextColor3 = CONFIG.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = true,
+        BorderSizePixel = 0
+    }, parent)
+
+    Corner(button, 6)
+    return button
+end
+
+local function MakeBox(parent, placeholder, size, position)
+    local box = Create("TextBox", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = Color3.fromRGB(23, 25, 31),
+        TextColor3 = CONFIG.Text,
+        PlaceholderColor3 = CONFIG.Muted,
+        PlaceholderText = placeholder,
+        Text = "",
+        TextSize = 12,
+        Font = Enum.Font.Gotham,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0
+    }, parent)
+
+    Corner(box, 5)
+    Stroke(box, Color3.fromRGB(65, 70, 85))
+
+    return box
+end
+
+--==================================================
+-- INDEPENDENT DRAGGING
+--==================================================
+
+local function MakeDraggable(frame, dragArea)
+    local dragging = false
+    local dragInput
+    local dragStart
+    local startPosition
+
+    local connections = {}
+
+    table.insert(connections,
+        dragArea.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+
+                dragging = true
+                dragStart = input.Position
+                startPosition = frame.Position
+
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    dragInput = input
+                end
+            end
+        end)
+    )
+
+    table.insert(connections,
+        UIS.InputChanged:Connect(function(input)
+            if not dragging then
+                return
+            end
+
+            if input.UserInputType == Enum.UserInputType.MouseMovement
+                or input == dragInput then
+
+                local delta = input.Position - dragStart
+
+                frame.Position = UDim2.new(
+                    startPosition.X.Scale,
+                    startPosition.X.Offset + delta.X,
+                    startPosition.Y.Scale,
+                    startPosition.Y.Offset + delta.Y
+                )
+            end
+        end)
+    )
+
+    table.insert(connections,
+        UIS.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input == dragInput then
+
+                dragging = false
+                dragInput = nil
+            end
+        end)
+    )
+
+    return function()
+        for _, connection in ipairs(connections) do
+            connection:Disconnect()
+        end
+    end
+end
+
+--==================================================
+-- PROPERTY PARSER
+--==================================================
+
+local function ParseValue(input, oldValue)
+    local valueType = typeof(oldValue)
+
+    if valueType == "string" then
+        return input
+
+    elseif valueType == "boolean" then
+        local v = string.lower(input)
+
+        if v == "true" or v == "1" or v == "yes" then
+            return true
+        elseif v == "false" or v == "0" or v == "no" then
+            return false
+        end
+
+        error("Enter true or false")
+
+    elseif valueType == "number" then
+        local number = tonumber(input)
+
+        if not number then
+            error("Invalid number")
+        end
+
+        return number
+
+    elseif valueType == "Vector3" then
+        local x, y, z = input:match(
+            "^%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*$"
+        )
+
+        x, y, z = tonumber(x), tonumber(y), tonumber(z)
+
+        if not x or not y or not z then
+            error("Use X,Y,Z")
+        end
+
+        return Vector3.new(x, y, z)
+
+    elseif valueType == "Color3" then
+        local r, g, b = input:match(
+            "^%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*$"
+        )
+
+        r, g, b = tonumber(r), tonumber(g), tonumber(b)
+
+        if not r or not g or not b then
+            error("Use R,G,B")
+        end
+
+        if r > 1 or g > 1 or b > 1 then
+            return Color3.fromRGB(
+                math.clamp(r, 0, 255),
+                math.clamp(g, 0, 255),
+                math.clamp(b, 0, 255)
+            )
+        end
+
+        return Color3.new(
+            math.clamp(r, 0, 1),
+            math.clamp(g, 0, 1),
+            math.clamp(b, 0, 1)
+        )
+
+    elseif valueType == "BrickColor" then
+        local success, result = pcall(function()
+            return BrickColor.new(input)
+        end)
+
+        if not success then
+            error("Invalid BrickColor")
+        end
+
+        return result
+
+    elseif valueType == "EnumItem" then
+        local enumType = oldValue.EnumType
+        local result = enumType[input]
+
+        if not result then
+            error("Invalid enum value")
+        end
+
+        return result
+
+    elseif valueType == "PhysicalProperties" then
+        local a, b, c, d, e = input:match(
+            "^%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*$"
+        )
+
+        a, b, c, d, e =
+            tonumber(a), tonumber(b), tonumber(c),
+            tonumber(d), tonumber(e)
+
+        if not a or not b or not c or not d or not e then
+            error("Use Density,Friction,Elasticity,FrictionWeight,ElasticityWeight")
+        end
+
+        return PhysicalProperties.new(a, b, c, d, e)
+    end
+
+    error("Unsupported property type: " .. valueType)
+end
+
+local function ValueToString(value)
+    local valueType = typeof(value)
+
+    if valueType == "Vector3" then
+        return string.format("%.3f, %.3f, %.3f",
+            value.X, value.Y, value.Z)
+
+    elseif valueType == "Color3" then
+        return string.format("%d, %d, %d",
+            math.round(value.R * 255),
+            math.round(value.G * 255),
+            math.round(value.B * 255))
+
+    elseif valueType == "PhysicalProperties" then
+        return string.format("%.3f, %.3f, %.3f, %.3f, %.3f",
+            value.Density,
+            value.Friction,
+            value.Elasticity,
+            value.FrictionWeight,
+            value.ElasticityWeight)
+
+    elseif valueType == "EnumItem" then
+        return value.Name
+    end
+
+    return tostring(value)
+end
+
+--==================================================
+-- PROPERTY LIST
+--==================================================
+
+local PROPERTY_NAMES = {
+    "Name",
+    "Position",
+    "Size",
+    "Orientation",
+
+    "Anchored",
+    "CanCollide",
+    "CanTouch",
+    "CanQuery",
+
+    "Transparency",
+    "LocalTransparencyModifier",
+    "Reflectance",
+
+    "Color",
+    "BrickColor",
+    "Material",
+    "MaterialVariant",
+
+    "CastShadow",
+    "Massless",
+    "RootPriority",
+
+    "CollisionGroup",
+    "CustomPhysicalProperties",
+
+    "Shape",
+
+    "TopSurface",
+    "BottomSurface",
+    "LeftSurface",
+    "RightSurface",
+    "FrontSurface",
+    "BackSurface"
+}
+
+--==================================================
+-- OPEN PROPERTY EDITOR
+--==================================================
+
+local editorCount = 0
+
+local function OpenEditor(part)
+    if not part or not part:IsA("BasePart") then
+        return
+    end
+
+    editorCount += 1
+
+    local editor = Create("Frame", {
+        Name = "PropertyEditor",
+        Size = CONFIG.EditorSize,
+        Position = UDim2.new(
+            0.5, -170 + (editorCount % 5) * CONFIG.EditorOffset,
+            0.5, -230 + (editorCount % 5) * CONFIG.EditorOffset
+        ),
+        BackgroundColor3 = CONFIG.Background,
+        BorderSizePixel = 0,
+        Active = true,
+        ClipsDescendants = true,
+        ZIndex = 10 + editorCount
+    }, Screen)
+
+    Corner(editor, 9)
+    Stroke(editor, Color3.fromRGB(75, 85, 110))
+
+    -- HEADER
+
+    local header = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 38),
+        BackgroundColor3 = CONFIG.Header,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = editor.ZIndex + 1
+    }, editor)
+
+    local title = MakeLabel(
+        header,
+        "PROPERTY EDITOR",
+        UDim2.new(1, -110, 1, 0),
+        UDim2.fromOffset(10, 0)
+    )
+
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+
+    local minimize = MakeButton(
+        header, "_",
+        UDim2.fromOffset(30, 27),
+        UDim2.new(1, -70, 0, 5),
+        CONFIG.Panel
+    )
+
+    local close = MakeButton(
+        header, "X",
+        UDim2.fromOffset(30, 27),
+        UDim2.new(1, -35, 0, 5),
+        CONFIG.Red
+    )
+
+    -- DRAG
+
+    local disconnectDrag = MakeDraggable(editor, header)
+
+    -- CONTENT
+
+    local content = Create("Frame", {
+        Size = UDim2.new(1, 0, 1, -38),
+        Position = UDim2.fromOffset(0, 38),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = editor.ZIndex + 1
+    }, editor)
+
+    local selected = MakeLabel(
+        content,
+        "Selected: " .. part.Name,
+        UDim2.new(1, -16, 0, 27),
+        UDim2.fromOffset(9, 4)
+    )
+
+    selected.Font = Enum.Font.GothamBold
+
+    local status = MakeLabel(
+        content,
+        "Ready",
+        UDim2.new(1, -16, 0, 22),
+        UDim2.fromOffset(9, 31)
+    )
+
+    status.TextColor3 = CONFIG.Muted
+
+    -- SCROLLING PROPERTY LIST
+
+    local scroll = Create("ScrollingFrame", {
+        Size = UDim2.new(1, -12, 1, -62),
+        Position = UDim2.fromOffset(6, 57),
+        BackgroundColor3 = CONFIG.Panel,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 5,
+        ScrollBarImageColor3 = CONFIG.Accent,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = editor.ZIndex + 2
+    }, content)
+
+    Corner(scroll, 6)
+
+    local layout = Create("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, scroll)
+
+    Create("UIPadding", {
+        PaddingTop = UDim.new(0, 6),
+        PaddingBottom = UDim.new(0, 6),
+        PaddingLeft = UDim.new(0, 6),
+        PaddingRight = UDim.new(0, 6)
+    }, scroll)
+
+    local function AddProperty(propertyName)
+        local success, oldValue = pcall(function()
+            return part[propertyName]
+        end)
+
+        if not success or oldValue == nil then
+            return
+        end
+
+        local row = Create("Frame", {
+            Size = UDim2.new(1, -4, 0, 58),
+            BackgroundColor3 = Color3.fromRGB(42, 45, 55),
+            BorderSizePixel = 0,
+            ZIndex = editor.ZIndex + 3
+        }, scroll)
+
+        Corner(row, 5)
+
+        local propertyLabel = MakeLabel(
+            row,
+            propertyName .. " (" .. typeof(oldValue) .. ")",
+            UDim2.new(1, -10, 0, 18),
+            UDim2.fromOffset(6, 2)
+        )
+
+        propertyLabel.TextSize = 10
+        propertyLabel.TextColor3 = CONFIG.Muted
+
+        local valueBox = MakeBox(
+            row,
+            "Value",
+            UDim2.new(1, -116, 0, 29),
+            UDim2.fromOffset(5, 24)
+        )
+
+        valueBox.Text = ValueToString(oldValue)
+
+        local apply = MakeButton(
+            row,
+            "APPLY",
+            UDim2.fromOffset(49, 27),
+            UDim2.new(1, -106, 0, 25),
+            CONFIG.Accent
+        )
+
+        local undo = MakeButton(
+            row,
+            "UNDO",
+            UDim2.fromOffset(49, 27),
+            UDim2.new(1, -54, 0, 25),
+            CONFIG.Panel
+        )
+
+        local previousValue = oldValue
+        local hasApplied = false
+
+        apply.MouseButton1Click:Connect(function()
+            if not part or not part.Parent then
+                status.Text = "Part no longer exists"
+                return
+            end
+
+            local currentSuccess, currentValue = pcall(function()
+                return part[propertyName]
+            end)
+
+            if not currentSuccess then
+                status.Text = "Cannot read property"
+                return
+            end
+
+            local parseSuccess, newValue = pcall(function()
+                return ParseValue(valueBox.Text, currentValue)
+            end)
+
+            if not parseSuccess then
+                status.Text = "Invalid value: " .. tostring(newValue)
+                return
+            end
+
+            local setSuccess, errorMessage = pcall(function()
+                part[propertyName] = newValue
+            end)
+
+            if setSuccess then
+                previousValue = currentValue
+                hasApplied = true
+                status.Text = propertyName .. " updated"
+                valueBox.Text = ValueToString(newValue)
+
+                if propertyName == "Name" then
+                    selected.Text = "Selected: " .. part.Name
+                end
+            else
+                status.Text = "Failed: " .. tostring(errorMessage)
+            end
+        end)
+
+        undo.MouseButton1Click:Connect(function()
+            if not hasApplied then
+                status.Text = "Nothing to undo"
+                return
+            end
+
+            if not part or not part.Parent then
+                status.Text = "Part no longer exists"
+                return
+            end
+
+            local successUndo, errorMessage = pcall(function()
+                part[propertyName] = previousValue
+            end)
+
+            if successUndo then
+                valueBox.Text = ValueToString(previousValue)
+                hasApplied = false
+                status.Text = propertyName .. " restored"
+
+                if propertyName == "Name" then
+                    selected.Text = "Selected: " .. part.Name
+                end
+            else
+                status.Text = "Undo failed: " .. tostring(errorMessage)
+            end
+        end)
+    end
+
+    for _, propertyName in ipairs(PROPERTY_NAMES) do
+        AddProperty(propertyName)
+    end
+
+    -- MINIMIZE / RESTORE
+
+    local minimized = false
+
+    minimize.MouseButton1Click:Connect(function()
+        minimized = not minimized
+
+        content.Visible = not minimized
+
+        editor.Size = minimized
+            and UDim2.fromOffset(340, 38)
+            or CONFIG.EditorSize
+
+        minimize.Text = minimized and "+" or "_"
+    end)
+
+    -- CLOSE
+
+    close.MouseButton1Click:Connect(function()
+        disconnectDrag()
+        editor:Destroy()
+    end)
+end
+
+--==================================================
+-- MAIN WINDOW
+--==================================================
+
+local Main = Create("Frame", {
+    Name = "MainWindow",
+    Size = CONFIG.MainSize,
+    Position = CONFIG.MainPosition,
+    BackgroundColor3 = CONFIG.Background,
+    BorderSizePixel = 0,
+    Active = true,
+    ClipsDescendants = true,
+    ZIndex = 2
+}, Screen)
+
+Corner(Main, 9)
+Stroke(Main, Color3.fromRGB(75, 85, 110))
+
+local MainHeader = Create("Frame", {
+    Size = UDim2.new(1, 0, 0, 38),
+    BackgroundColor3 = CONFIG.Header,
+    BorderSizePixel = 0,
+    Active = true,
+    ZIndex = 3
+}, Main)
+
+local MainTitle = MakeLabel(
+    MainHeader,
+    "BASEPART CLONER V3",
+    UDim2.new(1, -110, 1, 0),
+    UDim2.fromOffset(10, 0)
+)
+
+MainTitle.Font = Enum.Font.GothamBold
+
+local MainMin = MakeButton(
+    MainHeader, "_",
+    UDim2.fromOffset(30, 27),
+    UDim2.new(1, -70, 0, 5),
+    CONFIG.Panel
+)
+
+local MainClose = MakeButton(
+    MainHeader, "X",
+    UDim2.fromOffset(30, 27),
+    UDim2.new(1, -35, 0, 5),
+    CONFIG.Red
+)
+
+local disconnectMainDrag = MakeDraggable(Main, MainHeader)
+
+local MainContent = Create("Frame", {
+    Size = UDim2.new(1, 0, 1, -38),
+    Position = UDim2.fromOffset(0, 38),
+    BackgroundTransparency = 1,
+    ZIndex = 3
+}, Main)
+
+--==================================================
+-- MAIN INPUT
+--==================================================
+
+MakeLabel(
+    MainContent,
+    "BasePart name",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(10, 5)
+)
+
+local NameBox = MakeBox(
+    MainContent,
+    "Enter exact or partial name",
+    UDim2.new(1, -20, 0, 34),
+    UDim2.fromOffset(10, 27)
+)
+
+local CloneButton = MakeButton(
+    MainContent,
+    "CLONE TO MY POSITION",
+    UDim2.new(1, -20, 0, 37),
+    UDim2.fromOffset(10, 69),
+    CONFIG.Accent
+)
+
+--==================================================
+-- CLONE LIST
+--==================================================
+
+MakeLabel(
+    MainContent,
+    "CLONED PARTS — TAP TO OPEN SETTINGS",
+    UDim2.new(1, -20, 0, 24),
+    UDim2.fromOffset(10, 113)
+)
+
+local CloneList = Create("ScrollingFrame", {
+    Size = UDim2.new(1, -20, 1, -150),
+    Position = UDim2.fromOffset(10, 140),
+    BackgroundColor3 = CONFIG.Panel,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 5,
+    ScrollBarImageColor3 = CONFIG.Accent,
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    ZIndex = 4
+}, MainContent)
+
+Corner(CloneList, 6)
+
+Create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, CloneList)
+
+Create("UIPadding", {
+    PaddingTop = UDim.new(0, 6),
+    PaddingLeft = UDim.new(0, 6),
+    PaddingRight = UDim.new(0, 6),
+    PaddingBottom = UDim.new(0, 6)
+}, CloneList)
+
+--==================================================
+-- FIND BASEPART
+--==================================================
+
+local function FindPart(searchName)
+    searchName = string.lower(searchName)
+
+    if searchName == "" then
+        return nil
+    end
+
+    for _, object in ipairs(Workspace:GetDescendants()) do
+        if object:IsA("BasePart") then
+            if string.find(
+                string.lower(object.Name),
+                searchName,
+                1,
+                true
+            ) then
+                return object
+            end
+        end
+    end
+
+    return nil
+end
+
+--==================================================
+-- CLONING
+--==================================================
+
+local cloneCount = 0
+
+local function GetRoot()
+    local character = Player.Character
+
+    if not character then
+        return nil
+    end
+
+    return character:FindFirstChild("HumanoidRootPart")
+end
+
+CloneButton.MouseButton1Click:Connect(function()
+    local searchName = NameBox.Text
+
+    if searchName == "" then
+        CloneButton.Text = "ENTER A PART NAME"
+        task.delay(1.2, function()
+            if CloneButton.Parent then
+                CloneButton.Text = "CLONE TO MY POSITION"
+            end
+        end)
+        return
+    end
+
+    local source = FindPart(searchName)
+
+    if not source then
+        CloneButton.Text = "PART NOT FOUND"
+
+        task.delay(1.2, function()
+            if CloneButton.Parent then
+                CloneButton.Text = "CLONE TO MY POSITION"
+            end
+        end)
+
+        return
+    end
+
+    local root = GetRoot()
+
+    if not root then
+        CloneButton.Text = "CHARACTER NOT FOUND"
+
+        task.delay(1.2, function()
+            if CloneButton.Parent then
+                CloneButton.Text = "CLONE TO MY POSITION"
+            end
+        end)
+
+        return
+    end
+
+    if not source.Archivable then
+        CloneButton.Text = "PART NOT ARCHIVABLE"
+
+        task.delay(1.2, function()
+            if CloneButton.Parent then
+                CloneButton.Text = "CLONE TO MY POSITION"
+            end
+        end)
+
+        return
+    end
+
+    local success, clone = pcall(function()
+        return source:Clone()
+    end)
+
+    if not success or not clone then
+        CloneButton.Text = "CLONE FAILED"
+
+        task.delay(1.2, function()
+            if CloneButton.Parent then
+                CloneButton.Text = "CLONE TO MY POSITION"
+            end
+        end)
+
+        return
+    end
+
+    cloneCount += 1
+
+    clone.Name = source.Name .. "_Clone_" .. cloneCount
+    clone.Anchored = true
+    clone.CFrame = root.CFrame * CONFIG.CloneOffset
+    clone.Parent = Workspace
+
+    local entry = MakeButton(
+        CloneList,
+        clone.Name,
+        UDim2.new(1, -4, 0, 34),
+        UDim2.new(),
+        Color3.fromRGB(48, 53, 65)
+    )
+
+    entry.TextXAlignment = Enum.TextXAlignment.Left
+    entry.TextTruncate = Enum.TextTruncate.AtEnd
+
+    entry.MouseButton1Click:Connect(function()
+        if clone and clone.Parent then
+            OpenEditor(clone)
+        else
+            entry.Text = "PART NO LONGER EXISTS"
+        end
+    end)
+
+    CloneButton.Text = "CLONED SUCCESSFULLY"
+
+    task.delay(1.2, function()
+        if CloneButton.Parent then
+            CloneButton.Text = "CLONE TO MY POSITION"
+        end
+    end)
+end)
+
+--==================================================
+-- MAIN WINDOW CONTROLS
+--==================================================
+
+local MainMinimized = false
+
+MainMin.MouseButton1Click:Connect(function()
+    MainMinimized = not MainMinimized
+
+    MainContent.Visible = not MainMinimized
+
+    Main.Size = MainMinimized
+        and UDim2.fromOffset(300, 38)
+        or CONFIG.MainSize
+
+    MainMin.Text = MainMinimized and "+" or "_"
+end)
+
+MainClose.MouseButton1Click:Connect(function()
+    disconnectMainDrag()
+    Screen:Destroy()
+    _G.BPClonerV2 = nil
+end)
+
+print("[BP Cloner V3] Loaded successfully")
