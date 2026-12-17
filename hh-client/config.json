@@ -1,0 +1,49 @@
+
+{
+  "performance": {
+    "scanInterval": 5,
+    "positionFPS": 30,
+    "maxParts": 600
+  },
+  "clustering": {
+    "jetDistance": 8.6,
+    "propellerDistance": 18.4,
+    "maxJetCluster": 3,
+    "maxPropellerCluster": 4
+  },
+  "classification": {
+    "jetVFX": [
+      {
+        "parts": 2,
+        "spacing": 8.5,
+        "tolerance": 0.05,
+        "name": "STEALTH BOMBER"
+      },
+      {
+        "parts": 3,
+        "name": "SPACE FIGHTER"
+      }
+    ],
+    "propellerVFX": [
+      {
+        "parts": 4,
+        "name": "HEAVY BOMBER"
+      },
+      {
+        "parts": 2,
+        "spacing": 18.3,
+        "tolerance": 0.05,
+        "name": "STRIKER"
+      }
+    ]
+  },
+  "gunGear": {
+    "pairDistance": 6.1,
+    "name": "JET"
+  },
+  "appearance": {
+    "textSize": 10,
+    "labelWidth": 160,
+    "labelHeight": 24
+  }
+}
