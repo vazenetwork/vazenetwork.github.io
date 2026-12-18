@@ -1,0 +1,310 @@
+
+--// CLIENT RIDE SPEED CONTROLLER V2
+--// LocalScript | Mobile + PC
+--// Uses PLAYER FACING DIRECTION when Apply is clicked
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+--// CLEANUP PREVIOUS GUI
+local old = PlayerGui:FindFirstChild("RideSpeedController")
+if old then
+    old:Destroy()
+end
+
+--// SETTINGS
+local targetSpeed = nil
+local lockedDirection = nil
+local activeAssembly = nil
+local heartbeatConnection
+
+--// GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "RideSpeedController"
+gui.ResetOnSpawn = false
+gui.Parent = PlayerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(280, 190)
+frame.Position = UDim2.new(0.5, -140, 0.5, -95)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = frame
+
+local function makeButton(name, text, position, size, color)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Text = text
+    button.Position = position
+    button.Size = size
+    button.BackgroundColor3 = color
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.TextSize = 14
+    button.Font = Enum.Font.GothamBold
+    button.BorderSizePixel = 0
+    button.Parent = frame
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = button
+
+    return button
+end
+
+--// TITLE BAR
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -75, 0, 35)
+title.Position = UDim2.fromOffset(10, 0)
+title.BackgroundTransparency = 1
+title.Text = "Ride Speed Controller"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.TextSize = 14
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+local minimize = makeButton(
+    "Minimize", "-", UDim2.new(1, -62, 0, 5),
+    UDim2.fromOffset(25, 25), Color3.fromRGB(65, 65, 75)
+)
+
+local close = makeButton(
+    "Close", "X", UDim2.new(1, -32, 0, 5),
+    UDim2.fromOffset(25, 25), Color3.fromRGB(160, 45, 45)
+)
+
+--// SPEED INPUT
+local textbox = Instance.new("TextBox")
+textbox.Size = UDim2.new(1, -30, 0, 38)
+textbox.Position = UDim2.fromOffset(15, 48)
+textbox.BackgroundColor3 = Color3.fromRGB(43, 43, 50)
+textbox.TextColor3 = Color3.new(1, 1, 1)
+textbox.PlaceholderText = "Enter speed (e.g. 900)"
+textbox.PlaceholderColor3 = Color3.fromRGB(160, 160, 160)
+textbox.Text = "900"
+textbox.TextSize = 15
+textbox.Font = Enum.Font.Gotham
+textbox.ClearTextOnFocus = false
+textbox.BorderSizePixel = 0
+textbox.Parent = frame
+
+local inputCorner = Instance.new("UICorner")
+inputCorner.CornerRadius = UDim.new(0, 6)
+inputCorner.Parent = textbox
+
+--// BUTTONS
+local apply = makeButton(
+    "Apply", "APPLY",
+    UDim2.fromOffset(15, 98),
+    UDim2.new(0.5, -20, 0, 35),
+    Color3.fromRGB(35, 125, 75)
+)
+
+local stop = makeButton(
+    "Stop", "STOP",
+    UDim2.new(0.5, 5, 0, 98),
+    UDim2.new(0.5, -20, 0, 35),
+    Color3.fromRGB(150, 50, 50)
+)
+
+--// STATUS
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -20, 0, 35)
+status.Position = UDim2.fromOffset(10, 145)
+status.BackgroundTransparency = 1
+status.Text = "Status: Waiting"
+status.TextColor3 = Color3.fromRGB(200, 200, 200)
+status.TextSize = 12
+status.Font = Enum.Font.Gotham
+status.Parent = frame
+
+--// GET CURRENT VEHICLE
+local function getAssembly()
+    local character = Player.Character
+    if not character then return nil end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or not humanoid.SeatPart then
+        return nil
+    end
+
+    local seat = humanoid.SeatPart
+    local assembly = seat.AssemblyRootPart or seat
+
+    if assembly.Anchored then
+        return nil
+    end
+
+    return assembly
+end
+
+--// CAPTURE PLAYER FACING DIRECTION
+local function captureDirection()
+    local character = Player.Character
+    if not character then return nil end
+
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+
+    local look = root.CFrame.LookVector
+    local horizontal = Vector3.new(look.X, 0, look.Z)
+
+    if horizontal.Magnitude < 0.001 then
+        return nil
+    end
+
+    return horizontal.Unit
+end
+
+--// APPLY SPEED
+apply.MouseButton1Click:Connect(function()
+    local speed = tonumber(textbox.Text)
+
+    if not speed or speed <= 0 then
+        status.Text = "Status: Enter a valid speed"
+        return
+    end
+
+    local assembly = getAssembly()
+
+    if not assembly then
+        status.Text = "Status: Sit in a vehicle first"
+        return
+    end
+
+    -- Direction comes from the PLAYER, not the vehicle
+    local direction = captureDirection()
+
+    if not direction then
+        status.Text = "Status: Cannot determine player direction"
+        return
+    end
+
+    targetSpeed = speed
+    lockedDirection = direction
+    activeAssembly = assembly
+
+    status.Text = "Status: Applying " .. speed .. " st/s"
+end)
+
+--// STOP
+stop.MouseButton1Click:Connect(function()
+    targetSpeed = nil
+    lockedDirection = nil
+    activeAssembly = nil
+
+    status.Text = "Status: Stopped"
+end)
+
+--// CONTINUOUS SPEED CONTROL
+heartbeatConnection = RunService.Heartbeat:Connect(function()
+    if not targetSpeed or not lockedDirection then
+        return
+    end
+
+    local assembly = getAssembly()
+
+    if not assembly then
+        status.Text = "Status: Not seated / unavailable"
+        return
+    end
+
+    -- Reconnect if the player changes vehicles
+    if assembly ~= activeAssembly then
+        local newDirection = captureDirection()
+
+        if not newDirection then
+            return
+        end
+
+        activeAssembly = assembly
+        lockedDirection = newDirection
+    end
+
+    local currentVelocity = assembly.AssemblyLinearVelocity
+
+    -- Maintain captured PLAYER facing direction
+    pcall(function()
+        assembly.AssemblyLinearVelocity = Vector3.new(
+            lockedDirection.X * targetSpeed,
+            currentVelocity.Y,
+            lockedDirection.Z * targetSpeed
+        )
+    end)
+end)
+
+--// MINIMIZE
+local minimized = false
+
+minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+
+    textbox.Visible = not minimized
+    apply.Visible = not minimized
+    stop.Visible = not minimized
+    status.Visible = not minimized
+
+    frame.Size = minimized
+        and UDim2.fromOffset(280, 35)
+        or UDim2.fromOffset(280, 190)
+
+    minimize.Text = minimized and "+" or "-"
+end)
+
+--// CLOSE
+close.MouseButton1Click:Connect(function()
+    if heartbeatConnection then
+        heartbeatConnection:Disconnect()
+    end
+
+    gui:Destroy()
+end)
+
+--// DRAGGING: MOUSE + TOUCH
+local dragging = false
+local dragStart
+local startPosition
+
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = frame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging then return end
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        local delta = input.Position - dragStart
+
+        frame.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+      end)
+      
