@@ -1,68 +1,16 @@
---// WATER + COLLIDE TELEPORT
+local function removeParts()
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            local name = obj.Name:lower()
 
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-
-local Player = Players.LocalPlayer
-
--- SAME TELEPORT METHOD AS V3
-
-local function GetPivot(object)
-    if object:IsA("BasePart") then
-        return object.CFrame
-    end
-end
-
-local function MoveObject(object, position)
-    if not object or not object.Parent then return false end
-
-    local success = pcall(function()
-        local old = GetPivot(object)
-        if not old then return end
-
-        local new = CFrame.new(position) * (old - old.Position)
-        object.CFrame = new
-    end)
-
-    return success
-end
-
--- TARGETS
-
-local destination = Vector3.new(0, -1000, 0)
-local targets = {"water", "collide"}
-
-local moved = 0
-
-for _, name in ipairs(targets) do
-    for _, object in ipairs(Workspace:GetDescendants()) do
-        if object:IsA("BasePart") and object.Name:lower() == name then
-            if MoveObject(object, destination) then
-                moved += 1
+            if name == "topcollide"
+            or name == "bottomcollide"
+            or name == "collide"
+            or name:find("water", 1, true) then
+                obj:Destroy()
             end
         end
     end
 end
 
--- TOP SCREEN NOTIFICATION
-
-local GUI = Instance.new("ScreenGui")
-GUI.Name = "WaterCollideNotification"
-GUI.ResetOnSpawn = false
-GUI.DisplayOrder = 9999
-GUI.Parent = Player:WaitForChild("PlayerGui")
-
-local Label = Instance.new("TextLabel")
-Label.Size = UDim2.new(1, 0, 0, 38)
-Label.Position = UDim2.new(0, 0, 0, 8)
-Label.BackgroundColor3 = Color3.fromRGB(24, 27, 35)
-Label.BackgroundTransparency = 0.1
-Label.TextColor3 = Color3.new(1, 1, 1)
-Label.TextSize = 15
-Label.Font = Enum.Font.GothamBold
-Label.Text = "TELEPORTED " .. moved .. " PART(S) TO 0, -1000, 0"
-Label.Parent = GUI
-
-task.delay(2, function()
-    GUI:Destroy()
-end)
+removeParts()
