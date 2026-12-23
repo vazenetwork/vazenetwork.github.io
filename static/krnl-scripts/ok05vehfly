@@ -1,0 +1,401 @@
+
+-- VEHICLE FLIGHT CONTROLLER V5
+-- Compact GUI | LocalScript
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+local settings = {
+    move = 100,
+    vertical = 75,
+    yaw = 120
+}
+
+local held = {}
+local active = true
+local minimized = false
+local braking = false
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "VehicleFlightV5"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(280, 290)
+main.Position = UDim2.new(0, 12, 0.35, 0)
+main.BackgroundColor3 = Color3.fromRGB(25, 29, 40)
+main.BorderSizePixel = 0
+main.Parent = gui
+
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 9)
+
+local title = Instance.new("TextButton")
+title.Size = UDim2.new(1, 0, 0, 30)
+title.BackgroundColor3 = Color3.fromRGB(42, 49, 65)
+title.Text = "VEHICLE FLIGHT V5"
+title.TextColor3 = Color3.new(1,1,1)
+title.TextSize = 12
+title.Parent = main
+
+local minimize = Instance.new("TextButton")
+minimize.Size = UDim2.fromOffset(27, 25)
+minimize.Position = UDim2.new(1, -57, 0, 2)
+minimize.Text = "_"
+minimize.TextSize = 15
+minimize.Parent = main
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(27, 25)
+close.Position = UDim2.new(1, -29, 0, 2)
+close.Text = "X"
+close.TextSize = 12
+close.BackgroundColor3 = Color3.fromRGB(150, 45, 45)
+close.TextColor3 = Color3.new(1,1,1)
+close.Parent = main
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(0, 34)
+content.Size = UDim2.new(1, 0, 1, -34)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    content.Visible = not minimized
+    main.Size = minimized
+        and UDim2.fromOffset(280, 32)
+        or UDim2.fromOffset(280, 290)
+end)
+
+-- DRAG
+local dragging = false
+local dragStart
+local startPosition
+
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+-- BUTTONS
+local function createButton(text, x, y, action)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(37, 34)
+    b.Position = UDim2.fromOffset(x, y)
+    b.BackgroundColor3 = Color3.fromRGB(55, 67, 88)
+    b.TextColor3 = Color3.new(1,1,1)
+    b.TextSize = 18
+    b.Text = text
+    b.Parent = content
+
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+
+    local function setHeld(value)
+        held[action] = value
+        b.BackgroundColor3 = value
+            and Color3.fromRGB(65, 125, 180)
+            or Color3.fromRGB(55, 67, 88)
+    end
+
+    b.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            setHeld(true)
+        end
+    end)
+
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            setHeld(false)
+        end
+    end)
+
+    return b
+end
+
+local function heading(text, x)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.fromOffset(120, 18)
+    l.Position = UDim2.fromOffset(x, 0)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = Color3.fromRGB(120, 200, 255)
+    l.TextSize = 10
+    l.Parent = content
+end
+
+-- LEFT PANEL
+heading("DIRECTION / YAW", 8)
+
+createButton("▲", 45, 20, "forward")
+createButton("◀", 8, 57, "yawLeft")
+createButton("▶", 82, 57, "yawRight")
+createButton("▼", 45, 94, "backward")
+
+-- RIGHT PANEL
+heading("VERTICAL / STRAFE", 150)
+
+createButton("▲", 187, 20, "up")
+createButton("◀", 150, 57, "left")
+createButton("▶", 224, 57, "right")
+createButton("▼", 187, 94, "down")
+
+-- SETTINGS
+local function createSetting(labelText, x, default, key)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromOffset(85, 17)
+    label.Position = UDim2.fromOffset(x, 139)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.new(1,1,1)
+    label.TextSize = 10
+    label.Parent = content
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.fromOffset(80, 25)
+    box.Position = UDim2.fromOffset(x, 157)
+    box.BackgroundColor3 = Color3.fromRGB(48, 57, 75)
+    box.TextColor3 = Color3.new(1,1,1)
+    box.Text = tostring(default)
+    box.TextSize = 12
+    box.ClearTextOnFocus = false
+    box.Parent = content
+
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+
+    box.FocusLost:Connect(function()
+        local value = tonumber(box.Text)
+        if value then
+            settings[key] = math.clamp(value, 1, 1000)
+        end
+        box.Text = tostring(settings[key])
+    end)
+end
+
+createSetting("MOVE SPEED", 8, 100, "move")
+createSetting("Y SPEED", 100, 75, "vertical")
+createSetting("YAW SPEED", 192, 120, "yaw")
+
+-- BRAKE
+local brake = Instance.new("TextButton")
+brake.Size = UDim2.fromOffset(90, 25)
+brake.Position = UDim2.fromOffset(95, 192)
+brake.Text = "BRAKE"
+brake.TextSize = 11
+brake.TextColor3 = Color3.new(1,1,1)
+brake.BackgroundColor3 = Color3.fromRGB(160, 55, 55)
+brake.Parent = content
+
+Instance.new("UICorner", brake).CornerRadius = UDim.new(0, 5)
+
+brake.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        braking = true
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        braking = false
+    end
+end)
+
+-- STATUS
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -12, 0, 20)
+status.Position = UDim2.fromOffset(6, 225)
+status.BackgroundTransparency = 1
+status.Text = "Waiting for vehicle..."
+status.TextColor3 = Color3.fromRGB(120, 220, 150)
+status.TextSize = 10
+status.Parent = content
+
+-- PHYSICS
+local attachment
+local velocity
+local orientation
+local currentRoot
+local yawAngle = 0
+local connection
+
+local function cleanup()
+    if velocity then velocity:Destroy() end
+    if orientation then orientation:Destroy() end
+    if attachment then attachment:Destroy() end
+
+    velocity = nil
+    orientation = nil
+    attachment = nil
+    currentRoot = nil
+end
+
+local function getVehicle()
+    local character = player.Character
+    if not character then return nil end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return nil end
+
+    local seat = humanoid.SeatPart
+    if not seat then return nil end
+
+    return seat.AssemblyRootPart or seat
+end
+
+local function setup(root)
+    cleanup()
+    currentRoot = root
+
+    local look = root.CFrame.LookVector
+    yawAngle = math.atan2(-look.X, -look.Z)
+
+    attachment = Instance.new("Attachment")
+    attachment.Name = "FlightAttachment"
+    attachment.Parent = root
+
+    velocity = Instance.new("LinearVelocity")
+    velocity.Name = "FlightVelocity"
+    velocity.Attachment0 = attachment
+    velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    velocity.VelocityConstraintMode =
+        Enum.VelocityConstraintMode.Vector
+    velocity.MaxForce = math.huge
+    velocity.VectorVelocity = Vector3.zero
+    velocity.Parent = root
+
+    orientation = Instance.new("AlignOrientation")
+    orientation.Name = "FlightOrientation"
+    orientation.Mode =
+        Enum.OrientationAlignmentMode.OneAttachment
+    orientation.Attachment0 = attachment
+    orientation.Responsiveness = 15
+    orientation.MaxTorque = math.huge
+    orientation.MaxAngularVelocity = 8
+    orientation.CFrame = CFrame.fromOrientation(0, yawAngle, 0)
+    orientation.Parent = root
+end
+
+-- FLIGHT LOOP
+connection = RunService.Heartbeat:Connect(function(dt)
+    if not active then return end
+
+    local root = getVehicle()
+
+    if root ~= currentRoot then
+        if root then
+            setup(root)
+            status.Text = "CONNECTED"
+        else
+            cleanup()
+            status.Text = "Sit in a vehicle"
+        end
+    end
+
+    if not root or not velocity or not orientation then
+        return
+    end
+
+    if not root.Parent then
+        cleanup()
+        return
+    end
+
+    if braking then
+        velocity.VectorVelocity = Vector3.zero
+        status.Text = "BRAKING"
+        return
+    end
+
+    -- YAW
+    local yawInput = 0
+    if held.yawLeft then yawInput += 1 end
+    if held.yawRight then yawInput -= 1 end
+
+    yawAngle += math.rad(yawInput * settings.yaw * dt)
+    orientation.CFrame = CFrame.fromOrientation(0, yawAngle, 0)
+
+    -- HORIZONTAL
+    local cf = CFrame.fromOrientation(0, yawAngle, 0)
+
+    local forwardInput = (held.forward and 1 or 0)
+        - (held.backward and 1 or 0)
+
+    local strafeInput = (held.right and 1 or 0)
+        - (held.left and 1 or 0)
+
+    local direction =
+        cf.LookVector * forwardInput +
+        cf.RightVector * strafeInput
+
+    if direction.Magnitude > 1 then
+        direction = direction.Unit
+    end
+
+    local horizontal = direction * settings.move
+
+    -- VERTICAL
+    local verticalInput = (held.up and 1 or 0)
+        - (held.down and 1 or 0)
+
+    local vertical = verticalInput * settings.vertical
+
+    -- NO INPUT = ZERO TARGET VELOCITY
+    velocity.VectorVelocity = Vector3.new(
+        horizontal.X,
+        vertical,
+        horizontal.Z
+    )
+
+    status.Text = "FLIGHT | M:" .. settings.move
+        .. " Y:" .. settings.vertical
+        .. " R:" .. settings.yaw
+end)
+
+-- CLEANUP
+local function destroy()
+    active = false
+
+    if connection then
+        connection:Disconnect()
+    end
+
+    cleanup()
+    gui:Destroy()
+end
+
+close.MouseButton1Click:Connect(destroy)
+player.CharacterRemoving:Connect(cleanup)
