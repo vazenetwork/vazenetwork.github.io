@@ -1,0 +1,407 @@
+
+-- VEHICLE ESP V15
+-- LocalScript | Client Side
+-- Closest Owned Vehicle | Enemy Airplanes | Editable Range
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- CLEANUP
+local oldGui = playerGui:FindFirstChild("VehicleESP_GUI")
+if oldGui then oldGui:Destroy() end
+
+local oldVisuals = Workspace:FindFirstChild("VehicleESP_Visuals")
+if oldVisuals then oldVisuals:Destroy() end
+
+-- SETTINGS
+local settings = {
+    textSize = 20,
+    maxDistance = 100,
+    scanInterval = 0.5
+}
+
+local active = true
+local labels = {}
+
+-- VISUAL FOLDER
+local visuals = Instance.new("Folder")
+visuals.Name = "VehicleESP_Visuals"
+visuals.Parent = Workspace
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "VehicleESP_GUI"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(300, 48)
+frame.Position = UDim2.new(0.5, -150, 0, 100)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Parent = gui
+
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 7)
+
+-- TITLE
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -10, 0, 18)
+title.Position = UDim2.fromOffset(8, 1)
+title.BackgroundTransparency = 1
+title.Text = "ENEMY AIRPLANE ESP"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.TextSize = 13
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+-- STATUS
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -12, 0, 15)
+status.Position = UDim2.fromOffset(8, 30)
+status.BackgroundTransparency = 1
+status.Text = "Searching for owned vehicle..."
+status.TextColor3 = Color3.fromRGB(180, 180, 190)
+status.TextSize = 10
+status.Font = Enum.Font.Gotham
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = frame
+
+-- RANGE LABEL
+local rangeLabel = Instance.new("TextLabel")
+rangeLabel.Size = UDim2.fromOffset(38, 24)
+rangeLabel.Position = UDim2.new(1, -157, 0, 4)
+rangeLabel.BackgroundTransparency = 1
+rangeLabel.Text = "RANGE"
+rangeLabel.TextColor3 = Color3.fromRGB(180, 180, 190)
+rangeLabel.TextSize = 9
+rangeLabel.Font = Enum.Font.GothamBold
+rangeLabel.Parent = frame
+
+-- RANGE TEXTBOX
+local rangeBox = Instance.new("TextBox")
+rangeBox.Size = UDim2.fromOffset(52, 25)
+rangeBox.Position = UDim2.new(1, -117, 0, 3)
+rangeBox.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+rangeBox.TextColor3 = Color3.new(1, 1, 1)
+rangeBox.Text = tostring(settings.maxDistance)
+rangeBox.PlaceholderText = "Studs"
+rangeBox.TextSize = 12
+rangeBox.Font = Enum.Font.Gotham
+rangeBox.ClearTextOnFocus = false
+rangeBox.Parent = frame
+
+Instance.new("UICorner", rangeBox).CornerRadius = UDim.new(0, 5)
+
+rangeBox.FocusLost:Connect(function()
+    local value = tonumber(rangeBox.Text)
+
+    if value and value > 0 then
+        settings.maxDistance = math.clamp(value, 1, 10000)
+    end
+
+    rangeBox.Text = tostring(settings.maxDistance)
+end)
+
+-- TEXT SIZE LABEL
+local sizeLabel = Instance.new("TextLabel")
+sizeLabel.Size = UDim2.fromOffset(28, 24)
+sizeLabel.Position = UDim2.new(1, -62, 0, 4)
+sizeLabel.BackgroundTransparency = 1
+sizeLabel.Text = "SIZE"
+sizeLabel.TextColor3 = Color3.fromRGB(180, 180, 190)
+sizeLabel.TextSize = 9
+sizeLabel.Font = Enum.Font.GothamBold
+sizeLabel.Parent = frame
+
+-- TEXT SIZE BOX
+local sizeBox = Instance.new("TextBox")
+sizeBox.Size = UDim2.fromOffset(42, 25)
+sizeBox.Position = UDim2.new(1, -34, 0, 3)
+sizeBox.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+sizeBox.TextColor3 = Color3.new(1, 1, 1)
+sizeBox.Text = tostring(settings.textSize)
+sizeBox.TextSize = 12
+sizeBox.Font = Enum.Font.Gotham
+sizeBox.ClearTextOnFocus = false
+sizeBox.Parent = frame
+
+Instance.new("UICorner", sizeBox).CornerRadius = UDim.new(0, 5)
+
+sizeBox.FocusLost:Connect(function()
+    local value = tonumber(sizeBox.Text)
+
+    if value then
+        settings.textSize = math.clamp(value, 8, 100)
+    end
+
+    sizeBox.Text = tostring(settings.textSize)
+
+    for _, billboard in pairs(labels) do
+        local label = billboard:FindFirstChild("VehicleName")
+        if label then
+            label.TextSize = settings.textSize
+        end
+    end
+end)
+
+-- DRAG GUI
+local dragging = false
+local dragInput
+local dragStart
+local startPosition
+
+frame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+
+        -- Do not drag when pressing input boxes
+        local pos = input.Position
+        if pos.X >= rangeBox.AbsolutePosition.X
+        and pos.X <= sizeBox.AbsolutePosition.X + sizeBox.AbsoluteSize.X then
+            return
+        end
+
+        dragging = true
+        dragInput = input
+        dragStart = input.Position
+        startPosition = frame.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if not dragging then return end
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+    or input.UserInputType == Enum.UserInputType.Touch then
+
+        local delta = input.Position - dragStart
+
+        frame.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+        dragInput = nil
+    end
+end)
+
+-- GET VEHICLE POSITION
+local function getPosition(vehicle)
+    if not vehicle or not vehicle.Parent then
+        return nil
+    end
+
+    if vehicle:IsA("BasePart") then
+        return vehicle.Position
+    end
+
+    if vehicle:IsA("Model") then
+        return vehicle:GetPivot().Position
+    end
+
+    local part = vehicle:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position
+end
+
+-- GET ATTACHMENT PART
+local function getPart(vehicle)
+    if vehicle:IsA("BasePart") then
+        return vehicle
+    end
+
+    if vehicle:IsA("Model") then
+        return vehicle.PrimaryPart
+            or vehicle:FindFirstChildWhichIsA("BasePart", true)
+    end
+
+    return vehicle:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- CHECK OWNER
+local function isOwnedByPlayer(vehicle)
+    local config = vehicle:FindFirstChild("config", true)
+    if not config then return false end
+
+    local owner = config:FindFirstChild("owner", true)
+
+    return owner
+        and owner:IsA("ObjectValue")
+        and owner.Value == player
+end
+
+-- FIND CLOSEST OWNED VEHICLE
+local function getClosestOwnedVehicle()
+    local teams = Workspace:FindFirstChild("teamStructures")
+    if not teams then return nil end
+
+    local character = player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+
+    local closestVehicle
+    local closestTeam
+    local closestDistance = math.huge
+
+    for _, teamName in ipairs({"Red", "Blue"}) do
+        local team = teams:FindFirstChild(teamName)
+
+        if team then
+            -- Check owned planes and boats
+            for _, categoryName in ipairs({"plane", "boat"}) do
+                local category = team:FindFirstChild(categoryName)
+
+                if category then
+                    for _, vehicle in ipairs(category:GetChildren()) do
+                        if isOwnedByPlayer(vehicle) then
+                            local position = getPosition(vehicle)
+
+                            if position then
+                                local distance = (root.Position - position).Magnitude
+
+                                if distance < closestDistance then
+                                    closestDistance = distance
+                                    closestVehicle = vehicle
+                                    closestTeam = teamName
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return closestVehicle, closestTeam, closestDistance
+end
+
+-- REMOVE LABEL
+local function removeLabel(vehicle)
+    local billboard = labels[vehicle]
+
+    if billboard then
+        billboard:Destroy()
+        labels[vehicle] = nil
+    end
+end
+
+-- CREATE LABEL
+local function addLabel(vehicle, enemyTeam)
+    if labels[vehicle] then return end
+
+    local part = getPart(vehicle)
+    if not part then return end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "VehicleLabel"
+    billboard.Adornee = part
+    billboard.Size = UDim2.fromOffset(220, 45)
+    billboard.StudsOffset = Vector3.new(0, 4, 0)
+    billboard.AlwaysOnTop = true
+    billboard.MaxDistance = 100000
+    billboard.Parent = visuals
+
+    local label = Instance.new("TextLabel")
+    label.Name = "VehicleName"
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 1
+    label.Text = vehicle.Name
+    label.TextColor3 = enemyTeam == "Red"
+        and Color3.fromRGB(255, 75, 75)
+        or Color3.fromRGB(80, 170, 255)
+    label.TextStrokeTransparency = 0
+    label.TextStrokeColor3 = Color3.new(0, 0, 0)
+    label.TextSize = settings.textSize
+    label.Font = Enum.Font.GothamBold
+    label.Parent = billboard
+
+    labels[vehicle] = billboard
+end
+
+-- MAIN SCANNER
+task.spawn(function()
+    while active do
+        local ownVehicle, ownTeam, ownDistance = getClosestOwnedVehicle()
+
+        if not ownVehicle then
+            status.Text = "No owned vehicle found"
+            status.TextColor3 = Color3.fromRGB(255, 170, 80)
+
+            for vehicle in pairs(labels) do
+                removeLabel(vehicle)
+            end
+
+            task.wait(settings.scanInterval)
+            continue
+        end
+
+        local ownPosition = getPosition(ownVehicle)
+
+        if not ownPosition then
+            task.wait(settings.scanInterval)
+            continue
+        end
+
+        local enemyTeamName = ownTeam == "Red" and "Blue" or "Red"
+
+        status.Text = ownVehicle.Name
+            .. " | " .. enemyTeamName
+            .. " | " .. math.floor(ownDistance) .. " studs away"
+
+        status.TextColor3 = Color3.fromRGB(120, 220, 140)
+
+        local teams = Workspace:FindFirstChild("teamStructures")
+        local enemyTeam = teams and teams:FindFirstChild(enemyTeamName)
+        local airplaneFolder = enemyTeam and enemyTeam:FindFirstChild("plane")
+
+        local found = {}
+
+        if airplaneFolder then
+            for _, aircraft in ipairs(airplaneFolder:GetChildren()) do
+                local position = getPosition(aircraft)
+
+                if position then
+                    local distance = (position - ownPosition).Magnitude
+
+                    if distance <= settings.maxDistance then
+                        found[aircraft] = true
+                        addLabel(aircraft, enemyTeamName)
+                    end
+                end
+            end
+        end
+
+        for vehicle in pairs(labels) do
+            if not found[vehicle] or not vehicle.Parent then
+                removeLabel(vehicle)
+            end
+        end
+
+        task.wait(settings.scanInterval)
+    end
+end)
+
+-- SHUTDOWN
+close.MouseButton1Click:Connect(function()
+    active = false
+
+    for vehicle in pairs(labels) do
+        removeLabel(vehicle)
+    end
+
+    visuals:Destroy()
+    gui:Destroy()
+end)
