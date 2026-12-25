@@ -1,0 +1,1109 @@
+
+-- UNIVERSAL WORKSPACE EXPLORER V7
+-- LocalScript | Client Side
+-- Path navigation + global search + lazy loading
+-- Property editor + TP TO MODEL + FORCE TP TOGGLE
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UIS = game:GetService("UserInputService")
+
+local PLAYER = Players.LocalPlayer
+local CHUNK = 50
+local DELAY = 0.04
+local TP_OFFSET = Vector3.new(0, 8, 0)
+local FORCE_TP_INTERVAL = 0.15
+
+-- FORWARD DECLARATION
+local stopForceTP
+
+-- CLEANUP
+local old = PLAYER.PlayerGui:FindFirstChild("UniversalWorkspaceExplorer")
+if old then old:Destroy() end
+
+local function make(class, props, parent)
+    local obj = Instance.new(class)
+
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+
+    obj.Parent = parent
+    return obj
+end
+
+local gui = make("ScreenGui", {
+    Name = "UniversalWorkspaceExplorer",
+    ResetOnSpawn = false
+}, PLAYER:WaitForChild("PlayerGui"))
+
+local main = make("Frame", {
+    Size = UDim2.fromOffset(430, 510),
+    Position = UDim2.new(0.5, -215, 0.5, -255),
+    BackgroundColor3 = Color3.fromRGB(23, 26, 34),
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    Active = true
+}, gui)
+
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 9)
+
+local title = make("TextLabel", {
+    Size = UDim2.new(1, -100, 0, 38),
+    Position = UDim2.fromOffset(10, 0),
+    BackgroundTransparency = 1,
+    Text = "WORKSPACE EXPLORER V7",
+    TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, main)
+
+local close = make("TextButton", {
+    Size = UDim2.fromOffset(28, 27),
+    Position = UDim2.new(1, -34, 0, 5),
+    Text = "X",
+    BackgroundColor3 = Color3.fromRGB(150, 45, 45),
+    TextColor3 = Color3.new(1, 1, 1)
+}, main)
+
+local minimize = make("TextButton", {
+    Size = UDim2.fromOffset(28, 27),
+    Position = UDim2.new(1, -66, 0, 5),
+    Text = "-",
+    BackgroundColor3 = Color3.fromRGB(55, 65, 85),
+    TextColor3 = Color3.new(1, 1, 1)
+}, main)
+
+-- DRAGGING
+local dragging = false
+local dragStart
+local startPos
+
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+    or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = i.Position
+        startPos = main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(i)
+    if dragging and (
+        i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local d = i.Position - dragStart
+
+        main.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + d.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + d.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+    or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+local minimized = false
+
+minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+
+    main.Size = minimized
+        and UDim2.fromOffset(430, 38)
+        or UDim2.fromOffset(430, 510)
+
+    for _, v in ipairs(main:GetChildren()) do
+        if v ~= title and v ~= close and v ~= minimize
+        and not v:IsA("UICorner") then
+            v.Visible = not minimized
+        end
+    end
+end)
+
+-- SEARCH INPUT
+local input = make("TextBox", {
+    Size = UDim2.new(1, -20, 0, 35),
+    Position = UDim2.fromOffset(10, 44),
+    BackgroundColor3 = Color3.fromRGB(39, 44, 56),
+    TextColor3 = Color3.new(1, 1, 1),
+    PlaceholderText = "workspace.teamstructures.red.plane",
+    Text = "workspace",
+    Font = Enum.Font.Code,
+    TextSize = 13,
+    ClearTextOnFocus = false
+}, main)
+
+Instance.new("UICorner", input).CornerRadius = UDim.new(0, 5)
+
+local buttons = make("Frame", {
+    Size = UDim2.new(1, -20, 0, 31),
+    Position = UDim2.fromOffset(10, 84),
+    BackgroundTransparency = 1
+}, main)
+
+local function actionButton(text, x, width)
+    return make("TextButton", {
+        Size = UDim2.new(width, -4, 1, 0),
+        Position = UDim2.new(x, 0, 0, 0),
+        BackgroundColor3 = Color3.fromRGB(45, 95, 150),
+        Text = text,
+        TextColor3 = Color3.new(1, 1, 1),
+        Font = Enum.Font.GothamBold,
+        TextSize = 11
+    }, buttons)
+end
+
+local backButton = actionButton("BACK", 0, .24)
+local refreshButton = actionButton("REFRESH", .25, .35)
+local searchButton = actionButton("GO / SEARCH", .61, .39)
+
+local status = make("TextLabel", {
+    Size = UDim2.new(1, -20, 0, 23),
+    Position = UDim2.fromOffset(10, 120),
+    BackgroundTransparency = 1,
+    Text = "Ready",
+    TextColor3 = Color3.fromRGB(170, 180, 195),
+    Font = Enum.Font.Gotham,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, main)
+
+-- RESULT LIST
+local scroll = make("ScrollingFrame", {
+    Size = UDim2.new(1, -20, 1, -155),
+    Position = UDim2.fromOffset(10, 150),
+    BackgroundColor3 = Color3.fromRGB(30, 34, 44),
+    BorderSizePixel = 0,
+    ScrollBarThickness = 5,
+    CanvasSize = UDim2.new()
+}, main)
+
+Instance.new("UICorner", scroll).CornerRadius = UDim.new(0, 5)
+
+local layout = make("UIListLayout", {
+    Padding = UDim.new(0, 4),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, scroll)
+
+-- PROPERTY EDITOR
+local editor = make("Frame", {
+    Size = UDim2.new(1, -20, 1, -155),
+    Position = UDim2.fromOffset(10, 150),
+    BackgroundColor3 = Color3.fromRGB(30, 34, 44),
+    Visible = false
+}, main)
+
+Instance.new("UICorner", editor).CornerRadius = UDim.new(0, 5)
+
+local editTitle = make("TextLabel", {
+    Size = UDim2.new(1, -95, 0, 30),
+    Position = UDim2.fromOffset(6, 4),
+    BackgroundTransparency = 1,
+    Text = "PROPERTY EDITOR",
+    TextColor3 = Color3.fromRGB(255, 195, 85),
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, editor)
+
+local editPath = make("TextLabel", {
+    Size = UDim2.new(1, -12, 0, 34),
+    Position = UDim2.fromOffset(6, 34),
+    BackgroundTransparency = 1,
+    Text = "",
+    TextColor3 = Color3.fromRGB(170, 180, 195),
+    Font = Enum.Font.Code,
+    TextSize = 10,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, editor)
+
+local editBack = make("TextButton", {
+    Size = UDim2.fromOffset(75, 27),
+    Position = UDim2.new(1, -82, 0, 5),
+    Text = "← BACK",
+    BackgroundColor3 = Color3.fromRGB(55, 75, 100),
+    TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold,
+    TextSize = 10
+}, editor)
+
+local propertyScroll = make("ScrollingFrame", {
+    Size = UDim2.new(1, -12, 1, -78),
+    Position = UDim2.fromOffset(6, 72),
+    BackgroundColor3 = Color3.fromRGB(24, 27, 35),
+    BorderSizePixel = 0,
+    ScrollBarThickness = 5,
+    CanvasSize = UDim2.new()
+}, editor)
+
+local propertyLayout = make("UIListLayout", {
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, propertyScroll)
+
+-- STATE
+local selectedObject = nil
+local currentObject = Workspace
+local currentPath = "workspace"
+local history = {}
+local mode = "path"
+
+local generation = 0
+local source = {}
+local cursor = 0
+local total = 0
+local loaded = 0
+local matches = 0
+local busy = false
+local query = ""
+
+-- PATH RESOLVER
+local function resolvePath(path)
+    local parts = {}
+
+    for part in path:gmatch("[^%.]+") do
+        table.insert(parts, part)
+    end
+
+    if #parts == 0 or parts[1]:lower() ~= "workspace" then
+        return nil
+    end
+
+    local current = Workspace
+
+    for i = 2, #parts do
+        local wanted = parts[i]:lower()
+
+        if wanted == "*" and i == #parts then
+            return current
+        end
+
+        local found
+
+        for _, child in ipairs(current:GetChildren()) do
+            if child.Name:lower() == wanted then
+                found = child
+                break
+            end
+        end
+
+        if not found then
+            return nil
+        end
+
+        current = found
+    end
+
+    return current
+end
+
+local function clearResults()
+    for _, v in ipairs(scroll:GetChildren()) do
+        if v:IsA("GuiObject") and v ~= layout then
+            v:Destroy()
+        end
+    end
+
+    scroll.CanvasSize = UDim2.new()
+    scroll.CanvasPosition = Vector2.zero
+end
+
+local function clearProperties()
+    for _, v in ipairs(propertyScroll:GetChildren()) do
+        if v:IsA("GuiObject") and v ~= propertyLayout then
+            v:Destroy()
+        end
+    end
+
+    propertyScroll.CanvasSize = UDim2.new()
+    propertyScroll.CanvasPosition = Vector2.zero
+end
+
+local function updateStatus()
+    status.Text = string.format(
+        "%s | %d/%d scanned | %d matches",
+        mode:upper(), cursor, total, matches
+    )
+end
+
+-- TELEPORT MECHANICS
+local function getCharacter()
+    local character = PLAYER.Character
+
+    if not character then
+        return nil
+    end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    if not humanoid or not root then
+        return nil
+    end
+
+    return character, humanoid, root
+end
+
+local function findRide(character, humanoid, root)
+    local seat = humanoid.SeatPart
+
+    if seat and seat:IsA("BasePart") then
+        return seat.AssemblyRootPart or seat
+    end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+
+    local result = Workspace:Raycast(
+        root.Position,
+        Vector3.new(0, -12, 0),
+        params
+    )
+
+    if result and result.Instance:IsA("BasePart") then
+        return result.Instance.AssemblyRootPart
+            or result.Instance
+    end
+
+    return nil
+end
+
+local function teleportTo(destination)
+    local character, humanoid, root = getCharacter()
+
+    if not character then
+        status.Text = "Teleport failed: character unavailable"
+        return false
+    end
+
+    local ride = findRide(character, humanoid, root)
+    local translation = CFrame.new(destination - root.Position)
+
+    local ok, err = pcall(function()
+        if ride and ride == root.AssemblyRootPart then
+            ride.CFrame = translation * ride.CFrame
+        else
+            if ride and ride.Parent then
+                ride.CFrame = translation * ride.CFrame
+            end
+
+            character:PivotTo(
+                translation * character:GetPivot()
+            )
+        end
+    end)
+
+    if not ok then
+        status.Text = "Teleport failed: " .. tostring(err)
+        return false
+    end
+
+    return true
+end
+
+local function teleportToModel(obj, silent)
+    if not obj or not obj.Parent then
+        if not silent then
+            status.Text = "Model no longer exists"
+        end
+        return false
+    end
+
+    if not obj:IsA("Model") then
+        if not silent then
+            status.Text = "TP is only available for Models"
+        end
+        return false
+    end
+
+    local ok, pivot = pcall(function()
+        return obj:GetPivot()
+    end)
+
+    if not ok then
+        if not silent then
+            status.Text = "Unable to get model position"
+        end
+        return false
+    end
+
+    local destination = pivot.Position + TP_OFFSET
+    local success = teleportTo(destination)
+
+    if success and not silent then
+        status.Text = "Teleported to model: " .. obj.Name
+    end
+
+    return success
+end
+
+-- FORCE TP CONTROLLER
+local forceTpTarget = nil
+local forceTpButton = nil
+local forceTpVersion = 0
+
+stopForceTP = function()
+    forceTpVersion += 1
+    forceTpTarget = nil
+
+    if forceTpButton and forceTpButton.Parent then
+        forceTpButton.Text = "FORCE TP"
+        forceTpButton.BackgroundColor3 = Color3.fromRGB(145, 85, 45)
+    end
+
+    forceTpButton = nil
+    status.Text = "Force TP stopped"
+end
+
+local function toggleForceTP(obj, button)
+    -- Clicking the active target stops it
+    if forceTpTarget == obj then
+        stopForceTP()
+        return
+    end
+
+    -- Stop previous target first
+    if forceTpTarget then
+        stopForceTP()
+    end
+
+    forceTpVersion += 1
+    local myVersion = forceTpVersion
+
+    forceTpTarget = obj
+    forceTpButton = button
+
+    button.Text = "STOP TP"
+    button.BackgroundColor3 = Color3.fromRGB(180, 55, 45)
+
+    status.Text = "Force TP active: " .. obj.Name
+
+    task.spawn(function()
+        while forceTpVersion == myVersion
+        and forceTpTarget == obj
+        and obj.Parent
+        and gui.Parent do
+
+            teleportToModel(obj, true)
+
+            task.wait(FORCE_TP_INTERVAL)
+        end
+
+        if forceTpVersion == myVersion then
+            stopForceTP()
+        end
+    end)
+end
+
+-- STOP FORCE TP WHEN GUI CLOSES
+close.MouseButton1Click:Connect(function()
+    if stopForceTP then
+        stopForceTP()
+    end
+
+    gui:Destroy()
+end)
+
+-- VALUE SERIALIZATION
+local function encode(value)
+    local t = typeof(value)
+
+    if t == "Vector3" then
+        return string.format(
+            "%.6f, %.6f, %.6f",
+            value.X, value.Y, value.Z
+        ), t
+
+    elseif t == "Color3" then
+        return string.format(
+            "%.6f, %.6f, %.6f",
+            value.R, value.G, value.B
+        ), t
+
+    elseif t == "CFrame" then
+        return tostring(value), t
+
+    elseif t == "BrickColor" then
+        return value.Name, t
+    end
+
+    return tostring(value), t
+end
+
+local function parseValue(text, t)
+    if t == "string" then
+        return text
+
+    elseif t == "number" then
+        local n = tonumber(text)
+
+        if n == nil then
+            return nil, "Invalid number"
+        end
+
+        return n
+
+    elseif t == "boolean" then
+        local v = text:lower()
+
+        if v == "true" then
+            return true
+        elseif v == "false" then
+            return false
+        end
+
+        return nil, "Enter true or false"
+
+    elseif t == "Vector3" or t == "Color3" then
+        local a, b, c = text:match(
+            "^%s*([%+%-%.%deE]+)%s*,%s*([%+%-%.%deE]+)%s*,%s*([%+%-%.%deE]+)%s*$"
+        )
+
+        a, b, c = tonumber(a), tonumber(b), tonumber(c)
+
+        if not a or not b or not c then
+            return nil, "Use X, Y, Z numbers"
+        end
+
+        if t == "Vector3" then
+            return Vector3.new(a, b, c)
+        end
+
+        if a < 0 or a > 1 or b < 0 or b > 1
+        or c < 0 or c > 1 then
+            return nil, "Color3 components must be 0 to 1"
+        end
+
+        return Color3.new(a, b, c)
+    end
+
+    return nil, "Unsupported data type"
+end
+
+local function supported(t)
+    return t == "string"
+        or t == "number"
+        or t == "boolean"
+        or t == "Vector3"
+        or t == "Color3"
+end
+
+-- PROPERTY ROW
+local function addProperty(name, value, kind, applyCallback)
+    local text, t = encode(value)
+    local editable = supported(t)
+
+    local row = make("Frame", {
+        Size = UDim2.new(1, -8, 0, editable and 91 or 62),
+        BackgroundColor3 = Color3.fromRGB(43, 48, 61),
+        BorderSizePixel = 0
+    }, propertyScroll)
+
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+    make("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 22),
+        Position = UDim2.fromOffset(6, 2),
+        BackgroundTransparency = 1,
+        Text = name .. " [" .. kind .. "]",
+        TextColor3 = Color3.fromRGB(255, 195, 85),
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, row)
+
+    local valueBox = make("TextBox", {
+        Size = UDim2.new(editable and .70 or .98, -8, 0, 29),
+        Position = UDim2.fromOffset(6, 27),
+        BackgroundColor3 = Color3.fromRGB(29, 33, 43),
+        TextColor3 = Color3.new(1, 1, 1),
+        Text = text,
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Code,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, row)
+
+    if editable then
+        local apply = make("TextButton", {
+            Size = UDim2.new(.30, -7, 0, 29),
+            Position = UDim2.new(.70, 1, 0, 27),
+            BackgroundColor3 = Color3.fromRGB(30, 125, 85),
+            Text = "APPLY",
+            TextColor3 = Color3.new(1, 1, 1),
+            Font = Enum.Font.GothamBold,
+            TextSize = 10
+        }, row)
+
+        apply.MouseButton1Click:Connect(function()
+            local newValue, err = parseValue(valueBox.Text, t)
+
+            if err then
+                status.Text = "Error: " .. err
+                return
+            end
+
+            local ok, result = pcall(function()
+                return applyCallback(newValue)
+            end)
+
+            if ok then
+                status.Text = "Applied: " .. name
+                valueBox.Text = encode(newValue)
+            else
+                status.Text = "Apply failed: " .. tostring(result)
+            end
+        end)
+    else
+        make("TextLabel", {
+            Size = UDim2.new(1, -12, 0, 20),
+            Position = UDim2.fromOffset(6, 58),
+            BackgroundTransparency = 1,
+            Text = "Read only / unsupported type",
+            TextColor3 = Color3.fromRGB(160, 160, 170),
+            Font = Enum.Font.Gotham,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, row)
+    end
+end
+
+-- OPEN PROPERTY EDITOR
+local function openEditor(obj)
+    if not obj or obj.Parent == nil then
+        status.Text = "Object no longer exists"
+        return
+    end
+
+    selectedObject = obj
+    scroll.Visible = false
+    editor.Visible = true
+
+    editTitle.Text = "EDIT: " .. obj.Name
+    editPath.Text = obj:GetFullName()
+
+    clearProperties()
+
+    local count = 0
+
+    if obj:IsA("ValueBase") then
+        count += 1
+
+        addProperty(
+            "Value",
+            obj.Value,
+            typeof(obj.Value),
+            function(newValue)
+                obj.Value = newValue
+                return true
+            end
+        )
+    end
+
+    local ok, attrs = pcall(function()
+        return obj:GetAttributes()
+    end)
+
+    if ok then
+        for name, value in pairs(attrs) do
+            local attributeName = name
+            local attributeType = typeof(value)
+
+            count += 1
+
+            addProperty(
+                "Attribute: " .. attributeName,
+                value,
+                attributeType,
+                function(newValue)
+                    obj:SetAttribute(attributeName, newValue)
+                    return true
+                end
+            )
+        end
+    end
+
+    if count == 0 then
+        make("TextLabel", {
+            Size = UDim2.new(1, -12, 0, 50),
+            BackgroundTransparency = 1,
+            Text = "No supported editable values or attributes found.",
+            TextColor3 = Color3.fromRGB(180, 185, 195),
+            Font = Enum.Font.Gotham,
+            TextSize = 11,
+            TextWrapped = true
+        }, propertyScroll)
+    end
+
+    propertyScroll.CanvasSize = UDim2.fromOffset(
+        0, propertyLayout.AbsoluteContentSize.Y + 10
+    )
+end
+
+editBack.MouseButton1Click:Connect(function()
+    editor.Visible = false
+    scroll.Visible = true
+end)
+
+-- GLOBAL SEARCH INSPECTOR
+local function inspect(obj, q)
+    local name = obj.Name
+    local path = obj:GetFullName()
+    local class = obj.ClassName
+
+    if name:lower():find(q, 1, true) then
+        return "Name: " .. name
+    end
+
+    if path:lower():find(q, 1, true) then
+        return "Path: " .. path
+    end
+
+    if class:lower():find(q, 1, true) then
+        return "Class: " .. class
+    end
+
+    local ok, attrs = pcall(function()
+        return obj:GetAttributes()
+    end)
+
+    if ok then
+        for k, v in pairs(attrs) do
+            local str = k .. " " .. tostring(v)
+
+            if str:lower():find(q, 1, true) then
+                return "Attribute: " .. str
+            end
+        end
+    end
+
+    for _, key in ipairs({
+        "Value", "Text", "DisplayName", "Owner",
+        "Target", "Team", "Health", "MaxHealth",
+        "Enabled", "Visible", "Anchored", "CanCollide"
+    }) do
+       
+local success, value = pcall(function()
+    return obj[key]
+end)
+
+if success and typeof(value) ~= "Instance"
+and typeof(value) ~= "function"
+and typeof(value) ~= "RBXScriptSignal" then
+    if tostring(value):lower():find(q, 1, true) then
+        return "Property: " .. key .. " = " .. tostring(value)
+    end
+end
+end
+
+return nil
+end
+
+-- NAVIGATION FORWARD DECLARATION
+local navigate
+
+-- RESULT ENTRY
+local function addItem(obj, reason)
+    local isModel = obj:IsA("Model")
+
+    local row = make("Frame", {
+        Size = UDim2.new(1, -8, 0, 75),
+        BackgroundColor3 = Color3.fromRGB(44, 49, 62),
+        BorderSizePixel = 0,
+        LayoutOrder = loaded + 1
+    }, scroll)
+
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+    make("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 21),
+        Position = UDim2.fromOffset(6, 2),
+        BackgroundTransparency = 1,
+        Text = obj.Name .. " [" .. obj.ClassName .. "]",
+        TextColor3 = Color3.fromRGB(255, 195, 85),
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, row)
+
+    make("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 16),
+        Position = UDim2.fromOffset(6, 22),
+        BackgroundTransparency = 1,
+        Text = reason,
+        TextColor3 = Color3.fromRGB(175, 185, 200),
+        Font = Enum.Font.Code,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, row)
+
+    local open = make("TextButton", {
+        Size = UDim2.new(isModel and .24 or .49, -6, 0, 25),
+        Position = UDim2.new(0, 5, 1, -28),
+        BackgroundColor3 = Color3.fromRGB(50, 95, 150),
+        Text = "OPEN",
+        TextColor3 = Color3.new(1, 1, 1),
+        Font = Enum.Font.GothamBold,
+        TextSize = 10
+    }, row)
+
+    local edit = make("TextButton", {
+        Size = UDim2.new(isModel and .24 or .49, -6, 0, 25),
+        Position = UDim2.new(isModel and .25 or .51, 2, 1, -28),
+        BackgroundColor3 = Color3.fromRGB(35, 115, 75),
+        Text = "EDIT",
+        TextColor3 = Color3.new(1, 1, 1),
+        Font = Enum.Font.GothamBold,
+        TextSize = 10
+    }, row)
+
+    if isModel then
+        local tp = make("TextButton", {
+            Size = UDim2.new(.24, -6, 0, 25),
+            Position = UDim2.new(.50, 2, 1, -28),
+            BackgroundColor3 = Color3.fromRGB(145, 85, 45),
+            Text = "TP",
+            TextColor3 = Color3.new(1, 1, 1),
+            Font = Enum.Font.GothamBold,
+            TextSize = 10
+        }, row)
+
+        local forceTp = make("TextButton", {
+            Size = UDim2.new(.24, -6, 0, 25),
+            Position = UDim2.new(.75, 2, 1, -28),
+            BackgroundColor3 = Color3.fromRGB(145, 85, 45),
+            Text = "FORCE TP",
+            TextColor3 = Color3.new(1, 1, 1),
+            Font = Enum.Font.GothamBold,
+            TextSize = 9
+        }, row)
+
+        tp.MouseButton1Click:Connect(function()
+            teleportToModel(obj)
+        end)
+
+        forceTp.MouseButton1Click:Connect(function()
+            toggleForceTP(obj, forceTp)
+        end)
+    end
+
+    open.MouseButton1Click:Connect(function()
+        if not obj.Parent then
+            status.Text = "Object no longer exists"
+            return
+        end
+
+        if #obj:GetChildren() > 0 then
+            history[#history + 1] = currentPath
+            navigate(obj:GetFullName())
+        else
+            openEditor(obj)
+        end
+    end)
+
+    edit.MouseButton1Click:Connect(function()
+        openEditor(obj)
+    end)
+
+    loaded += 1
+
+    scroll.CanvasSize = UDim2.fromOffset(
+        0, layout.AbsoluteContentSize.Y + 8
+    )
+end
+
+-- INCREMENTAL SCANNING
+local function processChunk(version)
+    if busy or cursor >= total then
+        return
+    end
+
+    busy = true
+
+    task.spawn(function()
+        local processed = 0
+
+        while cursor < total and processed < CHUNK do
+            if version ~= generation then
+                busy = false
+                return
+            end
+
+            cursor += 1
+            processed += 1
+
+            local obj = source[cursor]
+
+            if obj and obj.Parent then
+                if mode == "path" then
+                    addItem(obj, "Child of " .. currentPath)
+                else
+                    local reason = inspect(obj, query)
+
+                    if reason then
+                        addItem(obj, reason)
+                        matches += 1
+                    end
+                end
+            end
+        end
+
+        updateStatus()
+        busy = false
+
+        if loaded < 8 and cursor < total then
+            task.delay(DELAY, function()
+                if gui.Parent and version == generation then
+                    processChunk(version)
+                end
+            end)
+        end
+    end)
+end
+
+-- NAVIGATION
+navigate = function(path)
+    generation += 1
+    local version = generation
+
+    local target = resolvePath(path)
+
+    if not target then
+        status.Text = "Path not found: " .. path
+        return
+    end
+
+    mode = "path"
+    currentObject = target
+    currentPath = target:GetFullName():lower()
+    input.Text = currentPath
+
+    source = target:GetChildren()
+    cursor = 0
+    total = #source
+    loaded = 0
+    matches = 0
+    busy = false
+
+    editor.Visible = false
+    scroll.Visible = true
+
+    clearResults()
+    updateStatus()
+    processChunk(version)
+end
+
+-- GLOBAL SEARCH
+local function globalSearch(q)
+    generation += 1
+    local version = generation
+
+    mode = "search"
+    query = q:lower()
+
+    source = Workspace:GetDescendants()
+    cursor = 0
+    total = #source
+    loaded = 0
+    matches = 0
+    busy = false
+
+    editor.Visible = false
+    scroll.Visible = true
+
+    clearResults()
+    updateStatus()
+    processChunk(version)
+end
+
+-- SEARCH EXECUTION
+local function execute()
+    local text = input.Text:gsub("^%s+", ""):gsub("%s+$", "")
+
+    if text == "" then
+        return
+    end
+
+    if text:lower() == "workspace"
+    or text:lower():sub(1, 10) == "workspace." then
+        navigate(text)
+    else
+        globalSearch(text)
+    end
+end
+
+searchButton.MouseButton1Click:Connect(execute)
+
+input.FocusLost:Connect(function(enter)
+    if enter then
+        execute()
+    end
+end)
+
+refreshButton.MouseButton1Click:Connect(function()
+    if mode == "path" then
+        navigate(currentPath)
+    else
+        globalSearch(query)
+    end
+end)
+
+backButton.MouseButton1Click:Connect(function()
+    local previous = table.remove(history)
+
+    if previous then
+        navigate(previous)
+    elseif currentObject and currentObject.Parent then
+        local parent = currentObject.Parent
+
+        if parent == Workspace then
+            navigate("workspace")
+        else
+            navigate(parent:GetFullName())
+        end
+    else
+        navigate("workspace")
+    end
+end)
+
+-- SCROLL-BASED LAZY LOADING
+scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+    local bottom = scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y
+    local canvas = scroll.AbsoluteCanvasSize.Y
+
+    if bottom >= canvas - 120 and not busy and cursor < total then
+        processChunk(generation)
+    end
+end)
+
+-- CANVAS SIZE UPDATES
+layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    scroll.CanvasSize = UDim2.fromOffset(
+        0, layout.AbsoluteContentSize.Y + 8
+    )
+end)
+
+propertyLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    propertyScroll.CanvasSize = UDim2.fromOffset(
+        0, propertyLayout.AbsoluteContentSize.Y + 10
+    )
+end)
+
+-- INITIALIZE
+navigate("workspace")
+
+print("[UniversalWorkspaceExplorer V7] Loaded")
