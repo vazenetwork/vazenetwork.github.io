@@ -118,8 +118,8 @@ minimize.MouseButton1Click:Connect(function()
     minimized = not minimized
 
     main.Size = minimized
-        and UDim2.fromOffset(430, 38)
-        or UDim2.fromOffset(430, 510)
+        and UDim2.fromOffset(250, 38)
+        or UDim2.fromOffset(250, 297)
 
     for _, v in ipairs(main:GetChildren()) do
         if v ~= title and v ~= close and v ~= minimize
@@ -794,7 +794,7 @@ local function inspect(obj, q)
         "Target", "Team", "Health", "MaxHealth",
         "Enabled", "Visible", "Anchored", "CanCollide"
     }) do
-
+ 
 local success, value = pcall(function()
     return obj[key]
 end)
